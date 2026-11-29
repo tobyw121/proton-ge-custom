@@ -8,6 +8,11 @@ import test_launcher
 
 @unittest.skipUnless(os.environ.get("DISPLAY"), "Requires an X display (for example Xvfb)")
 class GuiTests(unittest.TestCase):
+    def tearDown(self):
+        # Tcl interpreters from closed test windows must be collected on the UI thread.
+        import gc
+        gc.collect()
+
     def test_window_launches_backend_and_reports_completion(self):
         try:
             import tkinter as tk
@@ -144,3 +149,62 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(results, [True])
         import ge_wine_sessions
         self.assertIsNone(ge_wine_sessions.identity(int(pidfile.read_text())))
+
+    def test_diagnostic_markers_and_live_export_keep_application_running(self):
+        import json
+        import tkinter as tk
+        import zipfile
+        fixture=test_launcher.LauncherTests();fixture.setUp();self.addCleanup(fixture.doCleanups)
+        fixture.backend.write_text(f'#!{test_launcher.sys.executable}\nimport time\nprint("running",flush=True)\ntime.sleep(1.5)\n')
+        original=tk.Tk;failures=[];captured=fixture.root/'capture.zip';minimized=[]
+        import threading
+        ui_thread=threading.get_ident()
+        class Probe:
+            count=0
+            def __init__(self,env):pass
+            def sample(self,processes,detailed=False):
+                self.count+=1
+                return dict(focused=bool(processes),window=123,movement_keys_down=self.count%2)
+            def close(self):pass
+        prefix=fixture.root/'prefix'
+        def factory():
+            root=original()
+            root.iconify=lambda:minimized.append(threading.get_ident())
+            def widgets(parent):
+                for widget in parent.winfo_children():
+                    yield widget
+                    yield from widgets(widget)
+            def check(attempt=0):
+                try:
+                    buttons={str(w.cget('text')):w for w in widgets(root) if w.winfo_class()=='TButton'}
+                    folders=list((prefix/'logs').glob('*'))
+                    if folders and not captured.exists() and attempt==3:
+                        buttons['Lauf-Bug markieren'].invoke()
+                        buttons['Logs sichern …'].invoke()
+                        self.assertEqual(str(buttons['Programm starten'].cget('state')),'disabled')
+                    if folders and (folders[0]/'session.json').exists():
+                        meta=json.loads((folders[0]/'session.json').read_text())
+                        if meta.get('ended') and captured.exists():
+                            data=[json.loads(line) for line in (folders[0]/'input.jsonl').read_text().splitlines()]
+                            self.assertTrue(any(row.get('kind')=='input-bug' for row in data))
+                            with zipfile.ZipFile(captured) as archive:self.assertTrue(any(n.endswith('/export.json') for n in archive.namelist()))
+                            for timer in root.tk.call('after','info'):root.after_cancel(timer)
+                            root.destroy();return
+                    if attempt>50:raise AssertionError('Timed out waiting for GUI export and completed application')
+                    root.after(100,lambda:check(attempt+1))
+                except Exception as error:
+                    failures.append(str(error));root.destroy()
+            def start():
+                next(w for w in root.winfo_children() if w.winfo_class()=='TButton' and w.cget('text')=='Programm starten').invoke()
+                root.after(100,check)
+            root.after(100,start)
+            return root
+        options=argparse.Namespace(executable=str(fixture.exe),arguments=[],prefix=str(prefix),
+                                  proton=test_launcher.launcher.PINNED_PROTON,gameid='umu-default',profile='standard',
+                                  diagnostics=False,nvidia_offload=False,low_latency=False,no_prerequisites=False)
+        with patch.dict(os.environ,HOME=str(fixture.home),PATH=str(fixture.root),XDG_STATE_HOME=str(fixture.root/'state')), \
+             patch('ge_wine_input.FocusProbe',Probe),patch('tkinter.Tk',factory),patch('tkinter.filedialog.asksaveasfilename',return_value=str(captured)), \
+             patch('tkinter.messagebox.showerror',side_effect=lambda *args:failures.append(str(args))):
+            self.assertEqual(test_launcher.launcher.gui(options),0)
+        self.assertEqual(failures,[])
+        self.assertEqual(minimized,[ui_thread])

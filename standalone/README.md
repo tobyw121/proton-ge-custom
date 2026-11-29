@@ -486,7 +486,8 @@ werden Ausgaben gesammelt. Wiederholte und gleichzeitige Starts überschreiben s
 - `calls/0001/`, `calls/0002/`, …: Proton- und DXVK-Dateien je Backend-Aufruf,
   damit z. B. Winetricks und der anschließende Spielstart sich nicht überschreiben.
   Die Dateien werden direkt von der gewählten Laufzeit erzeugt. Wine erhält
-  zusätzlich Prozess-, Thread-, DLL-, Modul- und Exception-Diagnosekanäle.
+  zusätzlich Prozess-, DLL- und Exception-Diagnosekanäle. Ausführliche Thread-
+  und Modul-Traces werden erst mit `--full-trace` aktiviert.
 
 Die Aufzeichnung läuft bis zum Ende des gestarteten Backends und seiner offenen
 Ausgabekanäle. Dauerhaft verbleibende Hintergrundprozesse stehen im Abschlussbericht.
@@ -628,7 +629,10 @@ mehreren Prozessen erscheint einmal. Schweregrad, Wine-Kanal, Adressen, Fehlerco
 Parameter, Leerzeichen und unterschiedliche Ausgabekanäle bleiben unterscheidbar.
 Prozess-IDs innerhalb des Meldungsinhalts oder strukturierter Ereignisse bleiben erhalten.
 Die erste Originalzeile bleibt erhalten. Bei strukturierten GE-Wine-Ereignissen
-wird nur das äußere `time`-Feld beim Vergleich ignoriert.
+wird nur das äußere `time`-Feld beim Vergleich ignoriert. Diagnose-Traces der
+Wine-Kanäle `keyboard`, `dinput`, `event` und `x11drv` behalten dagegen Zeitpräfix
+und Prozesskennung, damit echte wiederholte Eingabe-/Fokusereignisse nicht
+verschwinden. `input.jsonl` verwendet dafür zusätzlich eine laufende Sequenznummer.
 
 - `console.log` und `events.jsonl` werden bereits während der Aufzeichnung
   dedupliziert. Auch GUI und Terminal zeigen dieselbe Konsolenmeldung nur einmal.
@@ -744,3 +748,74 @@ ein zusätzlicher Capture-Mechanismus mit geeigneten Berechtigungen erforderlich
 Abschalten: GUI-Häkchen „Netzwerkverbindungen protokollieren“ entfernen oder
 `ge-wine --no-network-log /pfad/Programm.exe` verwenden. Desktop-Verknüpfungen
 übernehmen diese Einstellung. Andere Logdateien bleiben aktiv.
+
+
+## Eingabe, Fokus und sichere Logsicherung ab 0.15.0 (Linux/X11)
+
+GE-Wine protokolliert standardmäßig in `input.jsonl`, ob ein Fenster der gestarteten
+Sitzung bzw. des Prefixes den Tastaturfokus besitzt. Innerhalb dieser Fenster werden
+alle 100 ms die Zustände von WASD, Pfeilen, Strg, Umschalt und Leertaste abgefragt.
+Standardmäßig wird nur die Anzahl gedrückter Bewegungstasten gespeichert, kein
+Text und keine konkreten Tastennamen. Außerhalb zugeordneter Fenster werden keine
+Tastenzustände aufgezeichnet. PID-Startkennung und bei Steam-Runtimes `NSpid`
+ordnen Fenster den beobachteten Prozessen zu; uneindeutige Zuordnungen werden verworfen.
+
+Die Aufzeichnung hält Zustandswechsel statt unveränderter Wiederholungen fest.
+`focus_lost` enthält die zuletzt beobachtete Anzahl gedrückter Bewegungstasten.
+Zeitpunkt und fortlaufende Sequenz bleiben erhalten, auch bei wiederholten echten
+Fokuswechseln. Kurze Tastendrücke/Fokuswechsel können zwischen Stichproben fehlen.
+Das zeigt den X11-Tastenzustand, nicht den internen DirectInput-Puffer des Spiels.
+Eine hängen gebliebene Eingabe lässt sich daraus nicht automatisch beweisen.
+
+Wenn ein gestartetes Fenster den Fokus bekommt, minimiert sich die GE-Wine-GUI
+auf Wunsch (standardmäßig eingeschaltet). Das vermeidet zusätzliche Interaktion
+mit dem Launcherfenster. „Spiel fokussieren“ fordert über den normalen
+EWMH-Fenstermanagerweg die Aktivierung eines sichtbaren zugeordneten Fensters an.
+Der Fenstermanager kann dies ablehnen. Es werden keine Tasten simuliert, keine
+Spielfunktionen gepatcht und keine Debugger angehängt. Eine garantierte Korrektur
+des Icarus-Lauf-Bugs wird damit nicht behauptet.
+
+„Lauf-Bug markieren“, „GameGuard (2) markieren“ und „Start OK markieren“ schreiben
+Benutzermarkierungen mit Zeit und Sequenz in `input.jsonl`. Diese markieren den
+Klick nach der Beobachtung, nicht den exakten Fehlerbeginn. Zum Anklicken kann ein
+Fokuswechsel zum Launcher entstehen; dieser gehört dann ebenfalls zur Aufzeichnung.
+Die Schaltfläche für GameGuard dokumentiert eine Beobachtung des Benutzers und
+stellt keine automatische Erkennung der internen nProtect-Ursache dar.
+
+Für einen gezielten Vergleich von fehlerhaftem und funktionierendem Start in der
+GUI „Detaillierte Eingabediagnose“ aktivieren oder:
+
+```bash
+ge-wine --input-trace --profile icarus-online /pfad/VFUNLauncher.exe
+```
+
+Dies ergänzt `+dinput,+event,+keyboard,+x11drv` in den nativen Wine-Logs und konkrete
+Bewegungstastennamen in `input.jsonl`. **Diese explizite Diagnoseoption kann auch
+Texteingaben in den nativen Logs enthalten und erhebliche Datenmengen erzeugen.**
+Sie ist standardmäßig aus. Native Wayland-Fenster und macOS-Fenster werden nicht
+über diesen X11-Weg überwacht; unter XWayland gilt die Abdeckung nur für dessen
+X11-Fenster. Fehlende Bibliotheken, Displayzugriff und andere Erfassungsfehler
+stehen in `input_monitor_unavailable` und `session.json.input_logging` und verhindern
+nicht den normalen Spielstart. Die GUI läuft vollständig auf dem Tk-Hauptthread.
+
+„Logs sichern …“ exportiert die aktuelle bzw. zuletzt gestartete Aufzeichnung als
+ZIP. Das funktioniert auch während des Spielbetriebs, ohne den Prozess zu stoppen.
+Die SQLite-Datenbank wird per SQLite-Backup-API konsistent gesichert, nicht als
+laufend beschriebene Rohdatei kopiert. Für beendete und laufende Logordner auch per CLI:
+
+```bash
+ge-wine --export-logs /pfad/zum/datierten/logordner --output "$HOME/icarus-diagnose.zip"
+```
+
+Das ZIP enthält `export.json` mit dem Aufnahmezustand und den Dateiumfängen.
+Textdateien werden jeweils bis zu ihrer beim Öffnen beobachteten Größe kopiert;
+eine unvollständige letzte Logzeile wird gekennzeichnet. Die verschiedenen Dateien
+bilden keinen einzigen atomaren Gesamtzeitpunkt. Symlinks und die rohe laufende
+SQLite-Datei werden nicht übernommen. Ein bereits beschädigter Datenbankabzug kann
+dadurch nicht repariert werden. Die Sicherung wird erst nach vollständiger Erstellung
+atomar an den gewählten Zielpfad geschrieben und hat Modus 0600.
+
+Die 20-sekündliche Aktualisierung von `repetitions.jsonl` bleibt aktiv. UMU läuft
+standardmäßig mit `info` statt `debug`, wodurch keine pauschale Umgebungsvariablen-
+Auflistung des Backends mehr angefordert wird. Explizites `UMU_LOG=debug` bleibt
+möglich. Spiel-/Wine-Ausgaben können weiterhin sensible Befehlsargumente enthalten.

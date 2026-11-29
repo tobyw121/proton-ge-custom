@@ -31,6 +31,11 @@ for line in sys.stdin:
 
 
 class MemoryTests(unittest.TestCase):
+    def tearDown(self):
+        # Tcl interpreters from closed test windows must be collected on the UI thread.
+        import gc
+        gc.collect()
+
     def setUp(self):
         env = dict(os.environ, WINEPREFIX='/tmp/ge-memory-test-prefix')
         self.child = subprocess.Popen([sys.executable, '-u', '-c', CHILD], stdin=subprocess.PIPE,

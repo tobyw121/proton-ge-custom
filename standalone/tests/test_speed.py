@@ -42,6 +42,11 @@ int main(void) {
 
 @unittest.skipUnless(shutil.which('gcc'), 'Requires GCC')
 class SpeedTests(unittest.TestCase):
+    def tearDown(self):
+        # Tcl interpreters from closed test windows must be collected on the UI thread.
+        import gc
+        gc.collect()
+
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory()

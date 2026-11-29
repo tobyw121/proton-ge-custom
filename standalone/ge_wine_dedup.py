@@ -49,10 +49,14 @@ def canonical(line, console=False, structured=False):
         if match:
             prefix = match[1]; value = value[match.end():]
     # Console messages may themselves carry a runtime timestamp.
+    envelope = value
     match = ISO.match(value) or WINE.match(value)
     if match:
         runtime_stamp = match[1].decode('ascii'); value = value[match.end():]
     value = WINE_ENVELOPE.sub(b'', value, count=1)
+    if re.match(rb'^trace:(?:keyboard|dinput|event|x11drv):',value):
+        # Repeated key/focus events at different times are distinct evidence, not spam.
+        return prefix + envelope, runtime_stamp
     return prefix + value, runtime_stamp
 
 

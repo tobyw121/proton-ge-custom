@@ -21,7 +21,7 @@ REPETITIONS_INTERVAL = 20
 
 
 class RunLog:
-    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=True):
+    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=True, input_trace=False):
         prefix = Path(environment['WINEPREFIX'])
         prefix.mkdir(parents=True, exist_ok=True)
         base = prefix / 'logs'
@@ -30,7 +30,7 @@ class RunLog:
         self.path.mkdir(mode=0o700)
         self.lock = threading.RLock()
         self.streams = {}
-        for name in ('events.jsonl', 'console.log', 'network.jsonl'):
+        for name in ('events.jsonl', 'console.log', 'network.jsonl', 'input.jsonl'):
             fd = os.open(self.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             self.streams[name] = os.fdopen(fd, 'w', encoding='utf-8', buffering=1)
         self.index = LogIndex(self.path)
@@ -48,12 +48,22 @@ class RunLog:
         self.known = {}
         self.thread = None
         self.invocation_number = 0
-        channels = '+timestamp,+pid,+tid,+process,+thread,+loaddll,+module,+seh'
+        self.input_trace = input_trace
+        self.input_sequence = 0
+        self.input_thread = None
+        self.focus_callback = None
+        self.input_available = None
+        self.input_error = None
+        self.focus_commands = []
+        self.input_environment = dict(environment)
+        channels = '+timestamp,+pid,+tid,+process,+loaddll,+seh'
         if full_trace:
-            channels += ',+relay,+snoop'
+            channels += ',+thread,+module,+relay,+snoop'
+        if input_trace:
+            channels += ',+dinput,+event,+keyboard,+x11drv'
         previous = environment.get('WINEDEBUG', '').strip(',')
         environment.update(PROTON_LOG='1', PROTON_LOG_DIR=str(self.path),
-                           DXVK_LOG_PATH=str(self.path), DXVK_LOG_LEVEL='info', UMU_LOG='debug',
+                           DXVK_LOG_PATH=str(self.path), DXVK_LOG_LEVEL='info', UMU_LOG=environment.get('UMU_LOG','info'),
                            WINEDEBUG=','.join(part for part in (previous, channels) if part))
         self.metadata = dict(schema=1, started=timestamp(), session=token, prefix=str(prefix),
                              profile=profile, command=command, cwd=directory, full_trace=full_trace,
@@ -63,7 +73,10 @@ class RunLog:
                                                      'DXVK_LOG_PATH', 'DXVK_LOG_LEVEL', 'UMU_LOG'}},
                              network_logging=dict(enabled=network_log,file='network.jsonl',interval_seconds=1,
                                                   coverage='sampled process-owned TCP/UDP endpoints and states; no packets, payloads or byte counters; short-lived sockets may be missed'),
-                             deduplication_policy='per-file content; ignore ANSI, known timestamps and Wine envelope PID/TID; preserve payload and structured process identity',
+                             deduplication_policy='per-file content; ignore ANSI, known timestamps and Wine envelope PID/TID; preserve payload and structured process identity; input traces keep timestamps/PIDs for chronology',
+                             input_logging=dict(file='input.jsonl',input_trace=input_trace,interval_seconds=.1,available=None,error=None,
+                                                coverage='X11 owned-window focus and sampled movement-key counts; no text or foreign-window keys by default; native Wayland/macOS unsupported; brief transitions may be missed',
+                                                ordering='input sequence is retained; real transitions are never collapsed'),
                              backend_log_layout='calls/NNNN/',
                              coverage='stdout/stderr, direct launches, Wine debug channels; ' + ('macOS' if sys.platform=='darwin' else 'Linux') + ' process sampling every 250 ms; no kernel syscall trace')
         self._metadata()
@@ -157,6 +170,65 @@ class RunLog:
             self.snapshot_network(current)
             self.next_network_sample = self.clock()+1
 
+    def input_event(self, event, **fields):
+        with self.lock:
+            self.input_sequence += 1
+            row=dict(time=timestamp(),event=event,sequence=self.input_sequence,**fields)
+            text=json.dumps(row,ensure_ascii=False)+'\n'
+            # Sequence distinguishes real repeats in a diagnostic timeline from log spam.
+            self.index.record('input.jsonl',text.encode(),self.lines['input.jsonl']+1,structured=True)
+            self.streams['input.jsonl'].write(text)
+            self.lines['input.jsonl']+=1
+            return row
+
+    def mark(self, kind):
+        if kind not in ('input-bug','gameguard-2','working'):raise ValueError('Unbekannte Diagnosemarkierung.')
+        if self.closed or self.done.is_set():raise ValueError('Die Aufzeichnung ist beendet.')
+        return self.input_event('user_marker',kind=kind,source='GUI click; marks observation time, not exact onset')
+
+    def request_focus(self):
+        if self.closed or self.done.is_set():raise ValueError('Keine laufende Aufzeichnung.')
+        if self.input_available is False:raise ValueError(self.input_error or 'Fokusdiagnose nicht verfügbar.')
+        with self.lock:self.focus_commands.append('activate')
+        self.input_event('focus_request_queued',source='explicit user action')
+
+    def monitor_input(self):
+        probe=None
+        try:
+            if sys.platform!='linux':raise ValueError('Fokusdiagnose unterstützt hier nur Linux/X11.')
+            from ge_wine_input import FocusProbe
+            probe=FocusProbe(self.input_environment)
+            self.input_available=True
+            with self.lock:
+                self.metadata['input_logging']['available']=True
+                self._metadata()
+            self.input_event('input_monitor_ready',display_backend='X11')
+            previous=None
+            while not self.done.is_set():
+                processes=self.known.copy()
+                with self.lock:commands=self.focus_commands[:];self.focus_commands.clear()
+                for command in commands:
+                    try:self.input_event('focus_request',**probe.activate(processes))
+                    except (OSError,ValueError) as error:self.input_event('focus_request_failed',error=str(error))
+                current=probe.sample(processes,self.input_trace)
+                if current!=previous:
+                    row=self.input_event('input_state',**current)
+                    if previous and previous.get('focused') and not current.get('focused'):
+                        self.input_event('focus_lost',movement_keys_down_before=previous.get('movement_keys_down',0))
+                    if self.focus_callback and current.get('focused'):
+                        self.focus_callback(row)
+                    previous=current
+                self.done.wait(.1)
+        except Exception as error:
+            # A diagnostic failure must never prevent the game or the normal log monitor from running.
+            self.input_available=False;self.input_error=type(error).__name__+': '+str(error)
+            with self.lock:
+                self.metadata['input_logging'].update(available=False,error=self.input_error)
+                self._metadata()
+            self.input_event('input_monitor_unavailable',error=self.input_error)
+        finally:
+            if probe:probe.close()
+
     def snapshot_network(self, processes):
         from ge_wine_network import connections
         current,errors = connections(processes)
@@ -192,6 +264,8 @@ class RunLog:
 
     def start(self):
         self.snapshot()
+        self.input_thread=threading.Thread(target=self.monitor_input,daemon=True)
+        self.input_thread.start()
         def monitor():
             while not self.done.wait(.25):
                 try:
@@ -212,6 +286,8 @@ class RunLog:
         self.done.set()
         if self.thread:
             self.thread.join()
+        if self.input_thread:
+            self.input_thread.join()
         try:
             self.snapshot()
             self.event('recording_end', exit_code=result, error=error,

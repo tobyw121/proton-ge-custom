@@ -26,7 +26,7 @@ from ge_wine_desktop import (windows_links, installer, installed_shortcuts,
                              program_shortcut, write_shortcut)
 
 
-VERSION = "0.14.1"
+VERSION = "0.15.0"
 PINNED_PROTON = "GE-Proton11-11-x86_64"
 PROTON_URL = ("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
               "GE-Proton11-11/GE-Proton11-11-x86_64.tar.gz")
@@ -277,8 +277,10 @@ def _application_run(options, command, environment, directory, session, report, 
 
 def application_run(options, command, environment, directory, session, report, output=None):
     recording = RunLog(environment, command, directory, selected_profile(options.executable, options.profile),
-                       session.token, getattr(options, 'full_trace', False), network_log=not getattr(options,'no_network_log',False))
+                       session.token, getattr(options, 'full_trace', False), network_log=not getattr(options,'no_network_log',False), input_trace=getattr(options,'input_trace',False))
+    recording.focus_callback=getattr(options,'on_game_focus',None)
     session.log = recording
+    session.recording_path = recording.path
     def logged_report(text):
         visible = recording.console('ge-wine', text)
         if visible:
@@ -333,9 +335,9 @@ def gui(options):
         raise ValueError("Keine grafische Sitzung verfügbar. Nutze ge-wine programm.exe.") from error
 
     root.title("GE-Wine")
-    root.geometry("860x680")
+    root.geometry("900x790")
     root.columnconfigure(1, weight=1)
-    root.rowconfigure(10, weight=1)
+    root.rowconfigure(11, weight=1)
     executable = tk.StringVar(value=options.executable or "")
     arguments = tk.StringVar(value=shlex.join(options.arguments))
     prefix = tk.StringVar(value=options.prefix or "")
@@ -344,6 +346,10 @@ def gui(options):
     profile = tk.StringVar(value=PROFILES[options.profile])
     diagnostics = tk.BooleanVar(value=options.diagnostics)
     network_log = tk.BooleanVar(value=not getattr(options,'no_network_log',False))
+    input_trace = tk.BooleanVar(value=getattr(options,'input_trace',False))
+    minimize_on_focus = tk.BooleanVar(value=True)
+    minimized_for_run = False
+    last_recording = None
     full_trace = tk.BooleanVar(value=getattr(options, 'full_trace', False))
     speed_control = tk.BooleanVar(value=getattr(options, 'speed_control', False))
     nvidia_offload = tk.BooleanVar(value=options.nvidia_offload)
@@ -383,6 +389,8 @@ def gui(options):
     settings = ttk.Frame(root)
     settings.grid(row=6, column=0, columnspan=3, sticky="w", padx=12, pady=8)
     ttk.Checkbutton(settings, text="Speedhack-Steuerung für GE-Memory (experimentell, Start bei 1×)", variable=speed_control).pack(anchor="w")
+    ttk.Checkbutton(settings, text="Beim Spielfokus GE-Wine minimieren", variable=minimize_on_focus).pack(anchor="w")
+    ttk.Checkbutton(settings, text="Detaillierte Eingabediagnose (kann Texteingaben enthalten)", variable=input_trace).pack(anchor="w")
     ttk.Checkbutton(settings, text="Netzwerkverbindungen protokollieren", variable=network_log).pack(anchor="w")
     ttk.Checkbutton(settings, text="API-Aufrufe aufzeichnen (sehr langsam / große Logs)", variable=full_trace).pack(anchor="w")
     ttk.Checkbutton(settings, text="Diagnose-HUD: GPU/FPS (Dateilogs immer aktiv)", variable=diagnostics).pack(anchor="w")
@@ -412,7 +420,7 @@ def gui(options):
     ttk.Label(root, textvariable=status, wraplength=740).grid(
         row=9, column=0, columnspan=3, sticky="w", padx=12, pady=8)
     output = ScrolledText(root, height=14, state="disabled")
-    output.grid(row=10, column=0, columnspan=3, sticky="nsew", padx=12, pady=8)
+    output.grid(row=11, column=0, columnspan=3, sticky="nsew", padx=12, pady=8)
 
     def log(text):
         output.configure(state="normal")
@@ -426,7 +434,7 @@ def gui(options):
             prefix=prefix.get(), proton=(None if not options.proton and proton.get() == suggested_proton[0]
                                        else proton.get()), gameid=gameid.get().strip() or "umu-default",
             profile=next(key for key, value in PROFILES.items() if value == profile.get()),
-            no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
+            input_trace=input_trace.get(), no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
             low_latency=low_latency.get(), no_prerequisites=not prerequisites.get())
 
     def worker(command, environment, directory, launch_options):
@@ -456,7 +464,8 @@ def gui(options):
             messagebox.showerror("Verknüpfung nicht möglich", str(error))
 
     def start():
-        nonlocal running
+        nonlocal running, minimized_for_run
+        minimized_for_run=False
         try:
             command, environment, directory = prepare(
                 executable.get(), shlex.split(arguments.get()), prefix.get(),
@@ -467,6 +476,7 @@ def gui(options):
             messagebox.showerror("Start nicht möglich", str(error))
             return
         launch_options = snapshot()
+        launch_options.on_game_focus=lambda row:events.put(("game_focus",row))
         session.reset()
         running = True
         stop_button.configure(state="normal")
@@ -480,16 +490,29 @@ def gui(options):
         threading.Thread(target=worker, args=(command, environment, directory, launch_options), daemon=True).start()
 
     def poll():
-        nonlocal running
+        nonlocal running, minimized_for_run, last_recording
         for _ in range(200):
             try:
                 kind, value = events.get_nowait()
             except queue.Empty:
                 break
+            if kind == "game_focus":
+                if running and minimize_on_focus.get() and not minimized_for_run:
+                    minimized_for_run=True
+                    try:root.iconify()
+                    except tk.TclError as error:log(f'GE-Wine konnte nicht minimiert werden: {error}\n')
+                continue
+            if kind == "export_done":
+                log(f"Log-Sicherung: {value}\n");status.set(f"Logs gesichert: {value}")
+                continue
+            if kind == "diagnostic_error":
+                messagebox.showerror("Diagnose",value)
+                continue
             if kind == "log":
                 log(value)
             else:
                 running = False
+                if minimized_for_run:root.deiconify()
                 button.configure(state="normal")
                 stop_button.configure(state="disabled")
                 if session.cancelled.is_set():
@@ -500,6 +523,7 @@ def gui(options):
                 else:
                     status.set("Programm beendet." if value == 0 else
                                f"Programm oder Laufzeit mit Fehlercode {value} beendet. Siehe Protokoll.")
+        if getattr(session,'recording_path',None) is not None:last_recording=session.recording_path
         root.after(100, poll)
 
     def close():
@@ -507,6 +531,40 @@ def gui(options):
             messagebox.showinfo("Programm läuft", "Bitte zuerst das Windows-Programm schließen.")
             return
         root.destroy()
+
+    def mark(kind):
+        try:
+            if session.log is None:raise ValueError('Zuerst eine Anwendung starten.')
+            session.log.mark(kind)
+            log(f'Diagnosemarkierung: {kind}\n')
+        except (OSError,ValueError) as error:messagebox.showerror('Diagnose',str(error))
+
+    def focus_game():
+        try:
+            if session.log is None:raise ValueError('Keine laufende Anwendung.')
+            session.log.request_focus()
+            log('Spielfokus beim Fenstermanager angefordert; Ergebnis in input.jsonl.\n')
+        except (OSError,ValueError) as error:messagebox.showerror('Spielfokus',str(error))
+
+    def save_logs():
+        folder=session.log.path if session.log else last_recording
+        if folder is None:
+            messagebox.showinfo('Logs sichern','Zuerst eine Anwendung starten.');return
+        selected=filedialog.asksaveasfilename(defaultextension='.zip',initialfile=folder.name+'.zip',filetypes=[('ZIP-Archiv','*.zip')])
+        if not selected:return
+        def export():
+            try:
+                from ge_wine_export import export_recording
+                events.put(('export_done',export_recording(folder,selected)))
+            except (OSError,ValueError) as error:events.put(('diagnostic_error',str(error)))
+        threading.Thread(target=export,daemon=True).start()
+
+    diagnostic_bar=ttk.Frame(root);diagnostic_bar.grid(row=10,column=0,columnspan=3,sticky='w',padx=12)
+    ttk.Button(diagnostic_bar,text='Spiel fokussieren',command=focus_game).pack(side='left')
+    ttk.Button(diagnostic_bar,text='Lauf-Bug markieren',command=lambda:mark('input-bug')).pack(side='left',padx=4)
+    ttk.Button(diagnostic_bar,text='GameGuard (2) markieren',command=lambda:mark('gameguard-2')).pack(side='left')
+    ttk.Button(diagnostic_bar,text='Start OK markieren',command=lambda:mark('working')).pack(side='left',padx=4)
+    ttk.Button(diagnostic_bar,text='Logs sichern …',command=save_logs).pack(side='left')
 
     button = ttk.Button(root, text="Programm starten", command=start)
     button.grid(row=8, column=0, pady=4)
@@ -529,6 +587,9 @@ def main(argv=None):
         return macos_main(argv)
     parser = argparse.ArgumentParser(description="Windows-Programme mit GE-Proton starten.")
     parser.add_argument("--version", action="version", version=f"GE-Wine {VERSION}")
+    parser.add_argument("--export-logs", metavar="ORDNER", help="Logordner einschließlich konsistenter SQLite-Sicherung als ZIP exportieren")
+    parser.add_argument("--output", help="Zieldatei für --export-logs")
+    parser.add_argument("--input-trace", action="store_true", help="Wine-Eingabediagnose aktivieren; kann Tastatur- und Texteingaben enthalten")
     parser.add_argument("--compact-logs", metavar="ORDNER", help="Abgeschlossenen datierten GE-Wine-Logordner von Duplikaten bereinigen")
     parser.add_argument("--kill-all", action="store_true", help="Alle registrierten GE-Wine-Sitzungen und ihre Kindprozesse sofort beenden")
     parser.add_argument("--create-shortcut", action="store_true", help="Desktop-Verknüpfung mit aktuellen Startoptionen erstellen, ohne zu starten")
@@ -549,6 +610,10 @@ def main(argv=None):
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     options = parser.parse_args(argv)
     try:
+        if options.export_logs:
+            if not options.output:parser.error("--export-logs benötigt --output datei.zip")
+            from ge_wine_export import export_recording
+            print(export_recording(options.export_logs,options.output));return 0
         if options.compact_logs:
             print(json.dumps(compact_recording(options.compact_logs), ensure_ascii=False))
             return 0
