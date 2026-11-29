@@ -278,6 +278,8 @@ def _application_run(options, command, environment, directory, session, report, 
 def application_run(options, command, environment, directory, session, report, output=None):
     recording = RunLog(environment, command, directory, selected_profile(options.executable, options.profile),
                        session.token, getattr(options, 'full_trace', False), network_log=not getattr(options,'no_network_log',False), input_trace=getattr(options,'input_trace',False))
+    recording.metadata['ge_wine_version']=VERSION
+    recording._metadata()
     recording.focus_callback=getattr(options,'on_game_focus',None)
     session.log = recording
     session.recording_path = recording.path

@@ -156,7 +156,7 @@ class GuiTests(unittest.TestCase):
         import zipfile
         fixture=test_launcher.LauncherTests();fixture.setUp();self.addCleanup(fixture.doCleanups)
         fixture.backend.write_text(f'#!{test_launcher.sys.executable}\nimport time\nprint("running",flush=True)\ntime.sleep(1.5)\n')
-        original=tk.Tk;failures=[];captured=fixture.root/'capture.zip';minimized=[]
+        original=tk.Tk;failures=[];captured=fixture.root/'capture.zip';minimized=[];acted=[False]
         import threading
         ui_thread=threading.get_ident()
         class Probe:
@@ -178,7 +178,8 @@ class GuiTests(unittest.TestCase):
                 try:
                     buttons={str(w.cget('text')):w for w in widgets(root) if w.winfo_class()=='TButton'}
                     folders=list((prefix/'logs').glob('*'))
-                    if folders and not captured.exists() and attempt==3:
+                    if folders and minimized and not acted[0]:
+                        acted[0]=True
                         buttons['Lauf-Bug markieren'].invoke()
                         buttons['Logs sichern …'].invoke()
                         self.assertEqual(str(buttons['Programm starten'].cget('state')),'disabled')

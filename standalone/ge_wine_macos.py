@@ -92,6 +92,8 @@ def launch(options,session,report,output=None,interactive=False):
     executable,profile,environment,arguments = prepare(options)
     before=windows_links(environment['WINEPREFIX'])
     recording = RunLog(environment,['native-wine',*arguments],str(executable.parent),profile,session.token,options.full_trace,network_log=not getattr(options,'no_network_log',False))
+    recording.metadata['ge_wine_version']=VERSION
+    recording._metadata()
     session.log=recording
     def logged(text):
         visible=recording.console('ge-wine',text)
