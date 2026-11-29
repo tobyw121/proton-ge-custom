@@ -165,6 +165,7 @@ class GuiTests(unittest.TestCase):
             def sample(self,processes,detailed=False):
                 self.count+=1
                 return dict(focused=bool(processes),window=123,movement_keys_down=self.count%2)
+            def auto_focus(self,processes):return []
             def close(self):pass
         prefix=fixture.root/'prefix'
         def factory():

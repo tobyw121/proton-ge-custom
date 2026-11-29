@@ -819,3 +819,25 @@ Die 20-sekündliche Aktualisierung von `repetitions.jsonl` bleibt aktiv. UMU lä
 standardmäßig mit `info` statt `debug`, wodurch keine pauschale Umgebungsvariablen-
 Auflistung des Backends mehr angefordert wird. Explizites `UMU_LOG=debug` bleibt
 möglich. Spiel-/Wine-Ausgaben können weiterhin sensible Befehlsargumente enthalten.
+
+
+### Automatischer Spielfokus ab 0.15.1
+
+GUI, CLI und Desktop-Verknüpfungen fordern standardmäßig den Fokus für neu
+sichtbare Fenster der gestarteten Sitzung an. Auch beim Übergang vom Launcher
+zu einem neuen Spielprozess erfolgt eine einmalige Anforderung. Gleichzeitig
+auftauchende Hilfsfenster werden zusammengefasst; bereits laufende Prozesse aus
+demselben Prefix lösen keine automatische Aktivierung aus. Nach einem späteren
+Alt-Tab-Wechsel wird der Fokus nicht ständig zurückgeholt. Der Fenstermanager
+entscheidet über die Anforderung; ihre tatsächliche Wirkung ist keine Garantie.
+Automatische Anforderungen stehen als `focus_request` mit `source: automatic_start`
+in `input.jsonl`; die Einstellung steht unter `auto_focus` in `session.json`.
+
+Abschalten über „Beim Start Spielfenster fokussieren“ oder:
+
+```bash
+ge-wine --no-auto-focus /pfad/Programm.exe
+```
+
+Ohne diesen Schalter ist keine zusätzliche CLI-Option nötig. Die manuelle
+Schaltfläche „Spiel fokussieren“ bleibt unabhängig davon verfügbar.

@@ -15,6 +15,7 @@ class FocusProbe:
             raise ValueError('Kein X11-Display; native Wayland-/macOS-Fenster werden nicht erfasst.')
         self.display=display.Display(environment['DISPLAY']);self.X=X
         self.root=self.display.screen().root
+        self.auto_focused=set()
         self.owner_keys=None;self.owner_cache={};self.owner_until=0
         self.atoms={name:self.display.intern_atom(name) for name in ('_NET_WM_PID','_NET_CLIENT_LIST_STACKING','_NET_ACTIVE_WINDOW')}
         self.keys={name:self.display.keysym_to_keycode(XK.string_to_keysym(name)) for name in MOVEMENT}
@@ -99,6 +100,20 @@ class FocusProbe:
         self.root.send_event(message,event_mask=self.X.SubstructureRedirectMask|self.X.SubstructureNotifyMask)
         self.display.flush()
         return dict(**target,result='requested',method='EWMH; window manager decides')
+
+    def auto_focus(self, processes):
+        # Existing processes in the same prefix do not belong to this startup.
+        eligible={key:row for key,row in processes.items() if row.get('association')=='session'}
+        if not eligible:return []
+        pending=[row for row in self.windows(eligible)
+                 if (row['pid'],row['start_ticks']) not in self.auto_focused]
+        if not pending:return []
+        # Consider simultaneous startup helpers together; request only the topmost new client.
+        target=pending[-1]
+        key=(target['pid'],target['start_ticks'])
+        result=self.activate({key:eligible[key]})
+        self.auto_focused.update((row['pid'],row['start_ticks']) for row in pending)
+        return [result]
 
     def close(self):
         self.display.close()

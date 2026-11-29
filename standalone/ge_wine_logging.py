@@ -21,7 +21,7 @@ REPETITIONS_INTERVAL = 20
 
 
 class RunLog:
-    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=True, input_trace=False):
+    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=True, input_trace=False, auto_focus=True):
         prefix = Path(environment['WINEPREFIX'])
         prefix.mkdir(parents=True, exist_ok=True)
         base = prefix / 'logs'
@@ -49,6 +49,7 @@ class RunLog:
         self.thread = None
         self.invocation_number = 0
         self.input_trace = input_trace
+        self.auto_focus = auto_focus
         self.input_sequence = 0
         self.input_thread = None
         self.focus_callback = None
@@ -74,6 +75,7 @@ class RunLog:
                              network_logging=dict(enabled=network_log,file='network.jsonl',interval_seconds=1,
                                                   coverage='sampled process-owned TCP/UDP endpoints and states; no packets, payloads or byte counters; short-lived sockets may be missed'),
                              deduplication_policy='per-file content; ignore ANSI, known timestamps and Wine envelope PID/TID; preserve payload and structured process identity; input traces keep timestamps/PIDs for chronology',
+                             auto_focus=dict(enabled=auto_focus,policy='at most once per new session process; simultaneous helpers grouped; no refocus after user switches away',backend='Linux/X11 EWMH; window manager decides'),
                              input_logging=dict(file='input.jsonl',input_trace=input_trace,interval_seconds=.1,available=None,error=None,session_type=environment.get('XDG_SESSION_TYPE','unknown'),
                                                 coverage='X11 owned-window focus and sampled movement-key counts; no text or foreign-window keys by default; native Wayland/macOS unsupported; brief transitions may be missed',
                                                 ordering='input sequence is retained; real transitions are never collapsed'),
@@ -203,13 +205,19 @@ class RunLog:
                 self.metadata['input_logging']['available']=True
                 self._metadata()
             self.input_event('input_monitor_ready',display_backend='X11')
-            previous=None
+            previous=None;next_auto_focus=0
             while not self.done.is_set():
                 processes=self.known.copy()
                 with self.lock:commands=self.focus_commands[:];self.focus_commands.clear()
                 for command in commands:
                     try:self.input_event('focus_request',**probe.activate(processes))
                     except (OSError,ValueError) as error:self.input_event('focus_request_failed',error=str(error))
+                if self.auto_focus and time.monotonic()>=next_auto_focus:
+                    next_auto_focus=time.monotonic()+.5
+                    try:
+                        for result in probe.auto_focus(processes):
+                            self.input_event('focus_request',source='automatic_start',**result)
+                    except (OSError,ValueError) as error:self.input_event('focus_request_failed',source='automatic_start',error=str(error))
                 current=probe.sample(processes,self.input_trace)
                 if current!=previous:
                     row=self.input_event('input_state',**current)

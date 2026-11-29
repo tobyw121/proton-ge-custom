@@ -50,6 +50,26 @@ class InputRecordingTests(unittest.TestCase):
         self.assertEqual(canonical(b'1.00:0010:0020:trace:module:repeat')[0],canonical(b'2.00:0030:0040:trace:module:repeat')[0])
 
     @unittest.skipUnless(sys.platform=='linux','X11 monitor is Linux-only')
+    def test_monitor_auto_focus_default_and_opt_out(self):
+        import threading
+        for enabled in (True,False):
+            log,_=self.log(**({} if enabled else dict(auto_focus=False)))
+            sampled=threading.Event();calls=[]
+            class Probe:
+                def __init__(self,env):pass
+                def auto_focus(self,processes):
+                    calls.append(True)
+                    return [dict(pid=42,window=7,result='requested')]
+                def sample(self,processes,detailed=False):
+                    sampled.set();return dict(focused=False)
+                def close(self):pass
+            with patch('ge_wine_input.FocusProbe',Probe),patch.object(log,'snapshot'):
+                log.start();self.assertTrue(sampled.wait(2));log.close()
+            self.assertEqual(bool(calls),enabled)
+            rows=[json.loads(line) for line in (log.path/'input.jsonl').read_text().splitlines()]
+            self.assertEqual(any(row.get('source')=='automatic_start' for row in rows),enabled)
+
+    @unittest.skipUnless(sys.platform=='linux','X11 monitor is Linux-only')
     def test_monitor_records_focus_loss_without_synthetic_input(self):
         log,_=self.log()
         class Probe:
@@ -59,6 +79,7 @@ class InputRecordingTests(unittest.TestCase):
                 self.step+=1
                 if self.step in (1,3):return dict(focused=False)
                 return dict(focused=True,pid=os.getpid(),window=123,movement_keys_down=1)
+            def auto_focus(self,processes):return []
             def close(self):pass
         with patch('ge_wine_input.FocusProbe',Probe),patch.object(log,'snapshot'):
             log.start()
@@ -132,6 +153,18 @@ class NativeFocusTests(unittest.TestCase):
             self.assertEqual(self.probe.sample(self.processes,True),{'focused':False})
         finally:
             xtest.fake_input(self.display,self.X.KeyRelease,key);self.display.sync()
+
+    def test_auto_focus_is_once_per_new_session_process_and_excludes_shared_prefix(self):
+        self.foreign.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()
+        key=next(iter(self.processes))
+        self.assertEqual(self.probe.auto_focus({key:dict(association='shared-prefix')}),[])
+        requests=self.probe.auto_focus({key:dict(association='session')})
+        self.assertEqual(len(requests),1)
+        self.assertEqual(requests[0]['window'],self.own.id)
+        # Switching away later must not cause another focus request.
+        self.foreign.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()
+        self.assertEqual(self.probe.auto_focus({key:dict(association='session')}),[])
+        self.assertEqual(self.probe.sample(self.processes),dict(focused=False))
 
     def test_activation_requests_only_owned_visible_windows_and_rejects_stale_pid(self):
         self.foreign.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()

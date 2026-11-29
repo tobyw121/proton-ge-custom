@@ -50,6 +50,14 @@ child.wait()
             if file.is_file() and file.suffix in {'.json','.jsonl','.log'}:
                 self.assertNotIn('must-not-persist-environment', file.read_text())
 
+    def test_cli_enables_auto_focus_by_default_and_allows_opt_out(self):
+        for flags,enabled in (([],True),(['--no-auto-focus'],False)):
+            result=self.fixture.run_cli('--prefix',self.prefix,*flags,self.fixture.exe)
+            self.assertEqual(result.returncode,0,result.stderr)
+            folder=self.recordings()[-1]
+            metadata=json.loads((folder/'session.json').read_text())
+            self.assertEqual(metadata['auto_focus']['enabled'],enabled)
+
     def test_full_trace_and_repeated_launches_do_not_overwrite(self):
         for _ in range(2):
             result = self.fixture.run_cli('--prefix', self.prefix, '--full-trace', self.fixture.exe)
