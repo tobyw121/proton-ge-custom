@@ -65,8 +65,8 @@ def write_shortcut(options,environment,executable,profile,report,arguments=None,
         command += ['--wine',options.wine]
     if options.full_trace:
         command += ['--full-trace']
-    if getattr(options,'no_network_log',False):
-        command += ['--no-network-log']
+    if getattr(options,'network_log',False):
+        command += ['--network-log']
     command += [str(executable),*(options.arguments if arguments is None else arguments)]
     binary.write_text('#!/bin/sh\nexec '+shlex.join(command)+'\n');binary.chmod(0o755)
     with (folder/'Contents/Info.plist').open('wb') as output:
@@ -91,7 +91,7 @@ def installed_links(options,environment,executable,profile,before,report):
 def launch(options,session,report,output=None,interactive=False):
     executable,profile,environment,arguments = prepare(options)
     before=windows_links(environment['WINEPREFIX'])
-    recording = RunLog(environment,['native-wine',*arguments],str(executable.parent),profile,session.token,options.full_trace,network_log=not getattr(options,'no_network_log',False))
+    recording = RunLog(environment,['native-wine',*arguments],str(executable.parent),profile,session.token,options.full_trace,network_log=getattr(options,'network_log',False))
     recording.metadata['ge_wine_version']=VERSION
     recording._metadata()
     session.log=recording
@@ -135,7 +135,7 @@ def gui(options):
     wine=tk.StringVar(value=options.wine or '');profile=tk.StringVar(value=options.profile)
     if sys.platform=='darwin':
         root.createcommand('::tk::mac::OpenDocument',lambda *paths:executable.set(paths[0]) if paths else None)
-    network_log=tk.BooleanVar(value=not getattr(options,'no_network_log',False))
+    network_log=tk.BooleanVar(value=getattr(options,'network_log',False))
     full_trace=tk.BooleanVar(value=options.full_trace)
     values=[('Windows-Programm',executable),('Argumente',arguments),('Prefix (leer = automatisch)',prefix),('Wine.app (leer = automatisch)',wine)]
     for row,(label,variable) in enumerate(values):
@@ -158,7 +158,7 @@ def gui(options):
     def start():
         nonlocal running
         try:
-            chosen=argparse.Namespace(executable=executable.get(),arguments=shlex.split(arguments.get()),prefix=prefix.get(),wine=wine.get(),profile=profile.get(),full_trace=full_trace.get(),no_network_log=not network_log.get(),no_shortcuts=options.no_shortcuts)
+            chosen=argparse.Namespace(executable=executable.get(),arguments=shlex.split(arguments.get()),prefix=prefix.get(),wine=wine.get(),profile=profile.get(),full_trace=full_trace.get(),network_log=network_log.get(),no_network_log=not network_log.get(),no_shortcuts=options.no_shortcuts)
             prepare(chosen)
         except (OSError,ValueError) as error:
             messagebox.showerror('GE-Wine',str(error));return
@@ -204,7 +204,10 @@ def main(argv=None):
     parser.add_argument('--version',action='version',version=f'GE-Wine macOS {VERSION}')
     parser.add_argument('--gui',action='store_true');parser.add_argument('--wine',help='Native Wine.app oder ausführbare wine-Datei; Standard: automatischer Download')
     parser.add_argument('--prefix');parser.add_argument('--profile',choices=PROFILES,default='auto')
-    parser.add_argument('--no-network-log',action='store_true')
+    network=parser.add_mutually_exclusive_group()
+    network.add_argument('--network-log',action='store_true')
+    network.add_argument('--no-network-log',dest='network_log',action='store_false')
+    parser.set_defaults(network_log=False)
     parser.add_argument('--full-trace',action='store_true');parser.add_argument('--no-shortcuts',action='store_true')
     parser.add_argument('--kill-all',action='store_true');parser.add_argument('--compact-logs',metavar='ORDNER')
     parser.add_argument('--doctor',action='store_true',help='macOS-Build und gebündelte Python-/Tk-Version prüfen')

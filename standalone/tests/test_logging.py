@@ -58,6 +58,13 @@ child.wait()
             metadata=json.loads((folder/'session.json').read_text())
             self.assertEqual(metadata['auto_focus']['enabled'],enabled)
 
+    def test_cli_network_recording_is_opt_in(self):
+        for flags,enabled in (([],False),(['--network-log'],True),(['--no-network-log'],False)):
+            result=self.fixture.run_cli('--prefix',self.prefix,*flags,self.fixture.exe)
+            self.assertEqual(result.returncode,0,result.stderr)
+            metadata=json.loads((self.recordings()[-1]/'session.json').read_text())
+            self.assertEqual(metadata['network_logging']['enabled'],enabled)
+
     def test_cli_overlay_is_enabled_by_default_and_allows_opt_out(self):
         for flags,enabled in (([],True),(['--no-overlay'],False)):
             result=self.fixture.run_cli('--prefix',self.prefix,*flags,self.fixture.exe)

@@ -30,7 +30,7 @@ class NetworkTests(unittest.TestCase):
 
     def test_default_logging_lifecycle_dedup_and_coverage(self):
         with tempfile.TemporaryDirectory() as temporary:
-            log=RunLog(dict(WINEPREFIX=temporary),['test'],temporary,'standard','c'*32)
+            log=RunLog(dict(WINEPREFIX=temporary),['test'],temporary,'standard','c'*32,network_log=True)
             row=dict(pid=999,start_ticks='1',protocol='tcp',local=dict(ip='127.0.0.1',port=11),remote=dict(ip='127.0.0.1',port=12),state='ESTABLISHED')
             try:
                 self.assertTrue(log.network_enabled)

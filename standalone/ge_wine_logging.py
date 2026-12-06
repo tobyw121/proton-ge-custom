@@ -10,7 +10,7 @@ import sys
 import time
 
 from ge_wine_sessions import TAG, identity
-from ge_wine_dedup import LogIndex, LiveLogReader, compact_files
+from ge_wine_dedup import LogIndex, LiveLogReader, compact_files, is_api_trace
 
 
 def timestamp():
@@ -21,7 +21,7 @@ REPETITIONS_INTERVAL = 20
 
 
 class RunLog:
-    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=True, input_trace=False, auto_focus=True, overlay=True):
+    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=False, input_trace=False, auto_focus=True, overlay=True):
         prefix = Path(environment['WINEPREFIX'])
         prefix.mkdir(parents=True, exist_ok=True)
         base = prefix / 'logs'
@@ -30,9 +30,9 @@ class RunLog:
         self.path.mkdir(mode=0o700)
         self.lock = threading.RLock()
         self.streams = {}
-        for name in ('events.jsonl', 'console.log', 'network.jsonl', 'input.jsonl'):
+        for name in ('events.jsonl', 'console.log', 'network.jsonl', 'input.jsonl', 'api-console.log'):
             fd = os.open(self.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            self.streams[name] = os.fdopen(fd, 'w', encoding='utf-8', buffering=1)
+            self.streams[name] = os.fdopen(fd, 'w', encoding='utf-8', buffering=65536 if name=='api-console.log' else 1)
         self.index = LogIndex(self.path)
         self.live_reader = LiveLogReader(self.index)
         self.clock = clock
@@ -48,6 +48,8 @@ class RunLog:
         self.known = {}
         self.thread = None
         self.invocation_number = 0
+        self.full_trace=full_trace
+        self.api_seen=0;self.api_preview_at=self.clock()+1;self.api_flush_at=self.clock()+1
         self.input_trace = input_trace
         self.auto_focus = auto_focus
         self.overlay_enabled = overlay
@@ -77,15 +79,25 @@ class RunLog:
                                                   coverage='sampled process-owned TCP/UDP endpoints and states; no packets, payloads or byte counters; short-lived sockets may be missed'),
                              deduplication_policy='per-file content; ignore ANSI, known timestamps and Wine envelope PID/TID; preserve payload and structured process identity; input traces keep timestamps/PIDs for chronology',
                              auto_focus=dict(enabled=auto_focus,policy='one game handover after keys released; helpers ignored; no request when already focused or unrelated foreground',backend='Linux/X11 EWMH; window manager decides'),
-                             overlay=dict(enabled=overlay,available=None,position='top-right of focused game client',backend='external X11 window; override-redirect; no keyboard focus or injection'),
+                             overlay=dict(enabled=overlay,available=None,position='top-center of focused game client',backend='external X11 window; override-redirect; no keyboard focus or injection'),
                              input_logging=dict(file='input.jsonl',input_trace=input_trace,interval_seconds=.1,available=None,error=None,session_type=environment.get('XDG_SESSION_TYPE','unknown'),
                                                 coverage='X11 owned-window focus and sampled movement-key counts; no text or foreign-window keys by default; native Wayland/macOS unsupported; brief transitions may be missed',
                                                 ordering='input sequence is retained; real transitions are never collapsed'),
+                             api_recording=dict(console_file='api-console.log',preview='first eight lines, then at most one count update per second',index='per-file counters instead of per-call SQLite rows; all recognized relay/snoop lines retained',wine_overhead='native tracing cost is not eliminated'),
                              backend_log_layout='calls/NNNN/',
                              coverage='stdout/stderr, direct launches, Wine debug channels; ' + ('macOS' if sys.platform=='darwin' else 'Linux') + ' process sampling every 250 ms; no kernel syscall trace')
         self._metadata()
         self.event('recording_start', profile=profile)
         self.publish_repetitions(scan_native=False)
+        self.prune_logs()
+
+    def prune_logs(self):
+        try:
+            from ge_wine_retention import prune_recordings
+            self.metadata['retention']=prune_recordings(self.path.parent,protected=[self.path])
+        except (OSError,ValueError) as error:
+            self.metadata['retention']=dict(keep_completed=5,error=str(error))
+        self._metadata()
 
     def _metadata(self):
         temporary = None
@@ -110,7 +122,17 @@ class RunLog:
         with self.lock:
             for part in text.splitlines(keepends=True):
                 payload = f'[{source}] {part.rstrip(chr(10)+chr(13))}'
-                if self.index.record('console.log',payload.encode('utf-8'),self.lines['console.log']+1):
+                encoded=payload.encode('utf-8')
+                if is_api_trace(encoded):
+                    self.index.record_raw('api-console.log')
+                    self.streams['api-console.log'].write(payload+'\n');self.lines['api-console.log']+=1
+                    self.api_seen+=1
+                    if self.api_seen<=8:visible.append(part)
+                    elif self.clock()>=self.api_preview_at:
+                        visible.append(f'API-Aufzeichnung: {self.api_seen} Zeilen vollständig in api-console.log.\n')
+                        self.api_preview_at=self.clock()+1
+                    continue
+                if self.index.record('console.log',encoded,self.lines['console.log']+1):
                     self.streams['console.log'].write(f'[{timestamp()}] {payload}\n')
                     self.lines['console.log'] += 1
                     visible.append(part)
@@ -283,7 +305,7 @@ class RunLog:
             self.network_known=current
 
     def publish_repetitions(self, scan_native=True):
-        backlog,errors = self.live_reader.scan((self.path/'calls').rglob('*.log')) if scan_native else ([],[])
+        backlog,errors = self.live_reader.scan((self.path/'calls').rglob('*.log'),max_seconds=.5 if self.full_trace else 2) if scan_native else ([],[])
         for entry in errors:
             self.event('native_log_scan_error',**entry)
         with self.lock:
@@ -307,6 +329,9 @@ class RunLog:
                 try:
                     self.snapshot()
                     current = self.clock()
+                    if current>=self.api_flush_at:
+                        with self.lock:self.streams['api-console.log'].flush()
+                        self.api_flush_at=current+1
                     if current >= self.next_repetitions_export:
                         self.publish_repetitions()
                         # Keep the cadence without a burst of catch-up exports after a slow scan.
@@ -352,3 +377,4 @@ class RunLog:
             for output in self.streams.values():
                 output.close()
             self.index.close()
+            self.prune_logs()

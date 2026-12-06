@@ -45,10 +45,10 @@ Dateien und Logs
 ----------------
 Standard-Prefixe: ~/Library/Application Support/GE-Wine/prefixes/
 Logs: <Prefix>/logs/<Datum_Uhrzeit_Sitzung>/
-Netzwerkverbindungen werden standardmäßig in network.jsonl erfasst (TCP/UDP,
+Netzwerkverbindungen werden optional mit --network-log in network.jsonl erfasst (TCP/UDP,
 Prozess, IP/Port, Zustand; Abfrage jede Sekunde, keine Pakete oder Nutzdaten).
 macOS kann den Zugriff verweigern; dies wird als network_coverage_error vermerkt.
-Abschalten über das GUI-Häkchen oder --no-network-log.
+Aktivieren über das GUI-Häkchen oder --network-log; standardmäßig ausgeschaltet.
 Die Wiederholungsübersicht wird sofort angelegt und alle 20 Sekunden aktualisiert.
 „Sofort beenden“, profilbezogene Desktop-.app-Verknüpfungen und die Erkennung
 neuer Windows-.lnk-Verknüpfungen sind vorhanden. Prozessdetails werden unter macOS
@@ -72,3 +72,6 @@ Der Konsolentest deaktiviert den Mac-Grafiktreiber auf dem CI-Runner.
 Grafik und Multimedia/GStreamer werden davon nicht als getestet ausgegeben. Auf ARM
 wird das native Frontend gebaut/geprüft; ein Spiele-/Rosetta-Lauf wird damit nicht
 behauptet. Icarus und dessen Anti-Cheat werden durch diesen Build nicht getestet.
+
+Ab 0.17 bleiben automatisch die fünf letzten abgeschlossenen GE-Wine-Log-Sitzungen
+erhalten. Aktive, gesperrte und unvollständige Aufzeichnungen werden geschützt.

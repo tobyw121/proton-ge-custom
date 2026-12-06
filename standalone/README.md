@@ -721,7 +721,7 @@ behält ihre bisherigen Proton-Pins und Funktionen.
 
 ## Netzwerkverbindungen automatisch protokollieren
 
-Neue Starts protokollieren standardmäßig die beobachteten TCP-/UDP-Sockets der
+Mit `--network-log` oder dem GUI-Häkchen protokollieren neue Starts die beobachteten TCP-/UDP-Sockets der
 der Sitzung bzw. dem Prefix zugeordneten Prozesse. Die Datei liegt unter
 `<Prefix>/logs/<Datum_Uhrzeit_Sitzung>/network.jsonl`. Jeder Eintrag enthält
 Zeitpunkt, Prozess-ID/Startkennung, Prozessnamen, Protokoll, lokale und entfernte
@@ -858,12 +858,12 @@ Minimieren des Launchers sind mögliche Verstärker, keine nachgewiesene Ursache
   Erst nach mindestens 300 ms ohne gedrückte Tasten darf eine Übergabe stattfinden.
   Der Vordergrund muss zum Launcher bzw. zum ursprünglichen Startfenster gehören;
   nach einem Wechsel zu einer fremden Anwendung wird die Übergabe übersprungen.
-- Automatisches Minimieren von GE-Wine ist jetzt standardmäßig **aus**. Wer es
-  ausdrücklich einschaltet, erhält es nur beim tatsächlichen Spielfokus, nicht
+- Automatisches Minimieren von GE-Wine ist ab 0.17 standardmäßig **an**. Es
+  erfolgt nur beim tatsächlichen Spielfokus, nicht
   beim Fokus eines Hilfsfensters. Manuelles „Spiel fokussieren“ bevorzugt ebenfalls
   ein Spielfenster vor Hilfsfenstern. Der Fenstermanager entscheidet weiterhin.
 
-Standardmäßig erscheint im fokussierten Spiel oben rechts eine kleine Leiste:
+Standardmäßig erscheint im fokussierten Spiel oben mittig eine kompakte Leiste (272 × 28 Pixel):
 **Spiel okay · Laufbug · Gamehack detected**. Sie folgt Position und Größe des
 Spielfensters und verschwindet beim Alt-Tab-Wechsel. Die Buttons schreiben
 `working`, `input-bug` bzw. `gameguard-2` als `user_marker` mit `source: overlay_button`
@@ -899,3 +899,37 @@ weiterhin die automatische Übergabe aus; die Leiste benötigt diese Übergabe n
 zeitliche Diagnose in `input.jsonl`. Bei Eingabefehlern einen frischen Spielprozess
 ohne GE-Memory/Speedhack vergleichen und die Fehler über die Leiste markieren.
 Eine gesicherte Behebung des Icarus-Lauf-Bugs wird mit dieser Änderung nicht behauptet.
+
+
+## Standards und sparsamere Aufzeichnung ab 0.17.0
+
+Gemäß der GUI-Auswahl sind Markierungs-Overlay, automatischer Spielfokus,
+Minimieren des eigenen GE-Wine-Fensters bei Spielfokus sowie die Icarus-
+Voraussetzungen standardmäßig aktiv. Das gilt auch beim CLI-Start; ein Terminal
+wird dabei nicht minimiert. Alle übrigen gezeigten Optionen bleiben aus,
+insbesondere Netzwerkaufzeichnung und volle API-Traces. `--keep-launcher-visible`
+verhindert das Minimieren, `--network-log` aktiviert die Socket-Aufzeichnung.
+Phoenix bleibt auf GE-Proton10-34, Online/VFUN auf GE-Proton11-11.
+
+Bei aktivierten API-Traces bleiben erkannte Wine-Relay-/Snoop-Aufrufe samt
+Wiederholungen und Zeitstempeln vollständig in den erfassten Rohlogs erhalten.
+Konsolenausgaben dieser Aufrufe stehen separat in `api-console.log`, native
+Proton-Traces weiterhin unter `calls/`. Pro API-Aufruf wird kein eigener
+SQLite-Datensatz mehr erzeugt. Die GUI zeigt nur die ersten acht Aufrufe und
+danach höchstens eine Zusammenfassung pro Sekunde; andere Meldungen bleiben
+sichtbar. Die laufende Verarbeitung nativer Trace-Dateien bekommt ein kleineres
+Zeitbudget. Damit sinken Verwaltungs- und Anzeigekosten; Wine-Relay selbst kann
+weiterhin erheblich bremsen und große Dateien erzeugen. Das erfasst nicht alle
+möglichen Betriebssystem-APIs. Der Konsolenpuffer wird etwa sekündlich geleert;
+bei hartem Prozessabbruch kann der letzte ungeflushte Teil fehlen.
+
+Beim Start und Abschluss einer Aufzeichnung räumt GE-Wine automatisch den
+`logs`-Ordner dieses Prefixes auf: Die fünf neuesten abgeschlossenen Sitzungen
+bleiben erhalten, ältere erkannte Sitzungen werden gelöscht. Aktuelle, gesperrte,
+noch beschriebene oder unvollständig abgeschlossene Aufzeichnungen sowie fremde
+Ordner und symbolische Links werden geschützt. Deshalb können mehr als fünf
+Ordner übrig bleiben. ZIP-Exporte werden nicht entfernt. Manuell auslösen:
+
+```bash
+ge-wine --clean-logs "$HOME/.local/share/ge-wine/prefixes/icarus-vfun"
+```

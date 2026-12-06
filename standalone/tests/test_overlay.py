@@ -34,17 +34,18 @@ class OverlayTests(unittest.TestCase):
         self.addCleanup(self.overlay.close)
         self.overlay.update(self.probe.sample(self.rows));self.probe.display.sync();self.overlay.pump()
 
-    def test_overlay_tracks_game_top_right_and_hides_when_game_is_not_focused(self):
+    def test_overlay_tracks_game_top_center_and_hides_when_game_is_not_focused(self):
         self.assertTrue(self.overlay.visible)
+        self.assertLess(self.overlay.width,300);self.assertLess(self.overlay.height,32)
         self.assertEqual(self.overlay.window.get_attributes().override_redirect,1)
         self.assertEqual(self.overlay.window.get_wm_hints()['input'],0)
         geometry=self.overlay.window.get_geometry()
-        self.assertEqual(geometry.x,40+900-self.overlay.width-12)
-        self.assertEqual(geometry.y,72)
+        self.assertEqual(geometry.x,40+(900-self.overlay.width)//2)
+        self.assertEqual(geometry.y,68)
         self.assertNotIn(self.overlay.window.id,[row['window'] for row in self.probe.windows(self.rows)])
         self.game.configure(x=80,width=1000);self.display.sync()
         self.overlay.update(self.probe.sample(self.rows));self.probe.display.sync()
-        self.assertEqual(self.overlay.window.get_geometry().x,80+1000-self.overlay.width-12)
+        self.assertEqual(self.overlay.window.get_geometry().x,80+(1000-self.overlay.width)//2)
         self.overlay.update(None);self.probe.display.sync()
         self.assertEqual(self.overlay.window.get_attributes().map_state,self.X.IsUnmapped)
 
@@ -53,7 +54,7 @@ class OverlayTests(unittest.TestCase):
         from Xlib.ext import xtest
         key=self.display.keysym_to_keycode(XK.string_to_keysym('w'))
         xtest.fake_input(self.display,self.X.KeyPress,key);self.display.sync()
-        geometry=self.overlay.window.get_geometry();left=6
+        geometry=self.overlay.window.get_geometry();left=4
         try:
             for label,kind,color,width in BUTTONS:
                 xtest.fake_input(self.display,self.X.MotionNotify,x=geometry.x+left+20,y=geometry.y+20)

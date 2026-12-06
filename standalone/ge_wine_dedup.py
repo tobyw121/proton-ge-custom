@@ -60,6 +60,20 @@ def canonical(line, console=False, structured=False):
     return prefix + value, runtime_stamp
 
 
+def is_api_trace(payload):
+    value=payload.rstrip(b'\r\n')
+    if b'Call ' not in value and b'CALL ' not in value and b'Ret ' not in value and b'RET ' not in value and b'relay:' not in value and b'snoop:' not in value:return False
+    value=ANSI.sub(b'',value)
+    match=ISO.match(value)
+    if match:value=value[match.end():]
+    match=CHANNEL.match(value)
+    if match:value=value[match.end():]
+    match=ISO.match(value) or WINE.match(value)
+    if match:value=value[match.end():]
+    return bool(re.match(rb'^(?:(?:[0-9a-fA-F]{4,16}:){1,2})?(?:trace:(?:relay|snoop):)',value)
+                or re.match(rb'^(?:[0-9a-fA-F]{4,16}:){1,2}\x01?(?:Call|CALL|Ret|RET)\s+\S+\(',value))
+
+
 class LogIndex:
     """Store fingerprints and counters in SQLite, not an unbounded RAM set."""
     def __init__(self, root):
@@ -87,6 +101,9 @@ class LogIndex:
             self.connection.execute('CREATE INDEX IF NOT EXISTS message_counts ON messages(count)')
             self.connection.execute('''CREATE TABLE IF NOT EXISTS files (
                 file TEXT PRIMARY KEY, size INTEGER, mtime_ns INTEGER)''')
+            self.connection.execute('CREATE TABLE IF NOT EXISTS raw_traces (file TEXT PRIMARY KEY,lines INTEGER NOT NULL)')
+            self.raw_counts=dict(self.connection.execute('SELECT file,lines FROM raw_traces'))
+            self.raw_dirty=set()
         except (sqlite3.Error,OSError) as error:
             if hasattr(self,'connection'):
                 self.connection.close()
@@ -106,14 +123,24 @@ class LogIndex:
             value[0] = 0
 
     def commit(self):
-        try:
-            for key,value in self.cache.items():
-                self.flush_cached(key,value)
-            self.connection.commit(); self.pending = 0
-        except sqlite3.Error as error:
-            raise OSError('Log-Index konnte nicht gespeichert werden: ' + str(error)) from error
+        with self.lock:
+            try:
+                for key,value in self.cache.items():self.flush_cached(key,value)
+                for file in self.raw_dirty:
+                    self.execute('INSERT OR REPLACE INTO raw_traces VALUES (?,?)',(file,self.raw_counts.get(file,0)))
+                self.connection.commit();self.pending=0;self.raw_dirty.clear()
+            except sqlite3.Error as error:raise OSError('Log-Index konnte nicht gespeichert werden: '+str(error)) from error
+
+    def reset_raw(self, file):
+        with self.lock:self.raw_counts[file]=0;self.raw_dirty.add(file)
+
+    def record_raw(self, file):
+        with self.lock:
+            self.raw_counts[file]=self.raw_counts.get(file,0)+1;self.raw_dirty.add(file)
+        return True
 
     def record(self, file, payload, line, structured=False):
+        if not structured and is_api_trace(payload):return self.record_raw(file)
         key, runtime_stamp = canonical(payload, console=file=='console.log', structured=structured)
         digest = hashlib.sha256(key).digest()
         seen = now()
@@ -160,6 +187,7 @@ class LogIndex:
         for key in [key for key in self.cache if key[0]==file]:
             del self.cache[key]
         self.execute('DELETE FROM messages WHERE file=?',(file,))
+        self.reset_raw(file)
         temporary = None
         try:
             with path.open('rb') as source, tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
@@ -211,7 +239,8 @@ class LogIndex:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
         totals = self.execute('SELECT COUNT(*),COALESCE(SUM(count),0) FROM messages').fetchone()
-        return dict(version=1, unique_lines=totals[0], total_lines=totals[1],
+        raw=sum(self.raw_counts.values())
+        return dict(version=1, unique_lines=totals[0]+raw, total_lines=totals[1]+raw, raw_api_lines=raw,
                     suppressed_lines=totals[1]-totals[0], pending=list(pending),
                     repetitions_file='repetitions.jsonl', index_file='dedup.sqlite3')
 
@@ -260,6 +289,7 @@ class LiveLogReader:
                             for key in [key for key in self.index.cache if key[0]==file]:
                                 del self.index.cache[key]
                             self.index.execute('DELETE FROM messages WHERE file=?',(file,))
+                            self.index.reset_raw(file)
                         position = dict(identity=(info.st_dev,info.st_ino),offset=0,lines=0,head=b'')
                         self.positions[file] = position
                     if not position['head'] and info.st_size:

@@ -26,7 +26,7 @@ from ge_wine_desktop import (windows_links, installer, installed_shortcuts,
                              program_shortcut, write_shortcut)
 
 
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 PINNED_PROTON = "GE-Proton11-11-x86_64"
 PROTON_URL = ("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
               "GE-Proton11-11/GE-Proton11-11-x86_64.tar.gz")
@@ -277,7 +277,7 @@ def _application_run(options, command, environment, directory, session, report, 
 
 def application_run(options, command, environment, directory, session, report, output=None):
     recording = RunLog(environment, command, directory, selected_profile(options.executable, options.profile),
-                       session.token, getattr(options, 'full_trace', False), network_log=not getattr(options,'no_network_log',False), input_trace=getattr(options,'input_trace',False),auto_focus=not getattr(options,'no_auto_focus',False),overlay=not getattr(options,'no_overlay',False))
+                       session.token, getattr(options, 'full_trace', False), network_log=getattr(options,'network_log',False), input_trace=getattr(options,'input_trace',False),auto_focus=not getattr(options,'no_auto_focus',False),overlay=not getattr(options,'no_overlay',False))
     recording.metadata['ge_wine_version']=VERSION
     recording._metadata()
     recording.focus_callback=getattr(options,'on_game_focus',None)
@@ -347,11 +347,11 @@ def gui(options):
     gameid = tk.StringVar(value=options.gameid)
     profile = tk.StringVar(value=PROFILES[options.profile])
     diagnostics = tk.BooleanVar(value=options.diagnostics)
-    network_log = tk.BooleanVar(value=not getattr(options,'no_network_log',False))
+    network_log = tk.BooleanVar(value=getattr(options,'network_log',False))
     auto_focus = tk.BooleanVar(value=not getattr(options,'no_auto_focus',False))
     input_trace = tk.BooleanVar(value=getattr(options,'input_trace',False))
     show_overlay = tk.BooleanVar(value=not getattr(options,'no_overlay',False))
-    minimize_on_focus = tk.BooleanVar(value=False)
+    minimize_on_focus = tk.BooleanVar(value=not getattr(options,'keep_launcher_visible',False))
     minimized_for_run = False
     last_recording = None
     full_trace = tk.BooleanVar(value=getattr(options, 'full_trace', False))
@@ -398,7 +398,7 @@ def gui(options):
     ttk.Checkbutton(settings, text="Beim Spielfokus GE-Wine minimieren", variable=minimize_on_focus).pack(anchor="w")
     ttk.Checkbutton(settings, text="Detaillierte Eingabediagnose (kann Texteingaben enthalten)", variable=input_trace).pack(anchor="w")
     ttk.Checkbutton(settings, text="Netzwerkverbindungen protokollieren", variable=network_log).pack(anchor="w")
-    ttk.Checkbutton(settings, text="API-Aufrufe aufzeichnen (sehr langsam / große Logs)", variable=full_trace).pack(anchor="w")
+    ttk.Checkbutton(settings, text="API-Aufrufe aufzeichnen (volle Traces, reduzierte Anzeige)", variable=full_trace).pack(anchor="w")
     ttk.Checkbutton(settings, text="Diagnose-HUD: GPU/FPS (Dateilogs immer aktiv)", variable=diagnostics).pack(anchor="w")
     ttk.Checkbutton(settings, text="NVIDIA-GPU erzwingen (Hybrid-Laptop)", variable=nvidia_offload).pack(anchor="w")
     ttk.Checkbutton(settings, text="Kürzere Render-Warteschlange (experimentell)", variable=low_latency).pack(anchor="w")
@@ -440,7 +440,7 @@ def gui(options):
             prefix=prefix.get(), proton=(None if not options.proton and proton.get() == suggested_proton[0]
                                        else proton.get()), gameid=gameid.get().strip() or "umu-default",
             profile=next(key for key, value in PROFILES.items() if value == profile.get()),
-            no_overlay=not show_overlay.get(), no_auto_focus=not auto_focus.get(), input_trace=input_trace.get(), no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
+            keep_launcher_visible=not minimize_on_focus.get(), network_log=network_log.get(), no_overlay=not show_overlay.get(), no_auto_focus=not auto_focus.get(), input_trace=input_trace.get(), no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
             low_latency=low_latency.get(), no_prerequisites=not prerequisites.get())
 
     def worker(command, environment, directory, launch_options):
@@ -593,6 +593,7 @@ def main(argv=None):
         return macos_main(argv)
     parser = argparse.ArgumentParser(description="Windows-Programme mit GE-Proton starten.")
     parser.add_argument("--version", action="version", version=f"GE-Wine {VERSION}")
+    parser.add_argument("--clean-logs",metavar="PREFIX",help="Die fünf neuesten abgeschlossenen Log-Sitzungen behalten")
     parser.add_argument("--export-logs", metavar="ORDNER", help="Logordner einschließlich konsistenter SQLite-Sicherung als ZIP exportieren")
     parser.add_argument("--output", help="Zieldatei für --export-logs")
     parser.add_argument("--no-overlay", action="store_true", help="Externes X11-Markierungs-Overlay abschalten")
@@ -609,7 +610,11 @@ def main(argv=None):
     parser.add_argument("--profile", choices=PROFILES, default="auto")
     parser.add_argument("--no-prerequisites", action="store_true", help="Automatische Icarus-Laufzeit- und Shader-Compiler-Einrichtung überspringen")
     parser.add_argument("--speed-control", action="store_true", help="Zeitbibliothek für den GE-Memory-Speedhack vorladen (experimentell, Start bei 1x)")
-    parser.add_argument("--no-network-log", action="store_true", help="Standardmäßige Aufzeichnung der Netzwerkverbindungen deaktivieren")
+    network=parser.add_mutually_exclusive_group()
+    network.add_argument("--network-log",action="store_true",help="Netzwerkverbindungen protokollieren (Standard: aus)")
+    network.add_argument("--no-network-log",dest="network_log",action="store_false")
+    parser.set_defaults(network_log=False)
+    parser.add_argument("--keep-launcher-visible",action="store_true",help="GE-Wine-GUI bei Spielfokus nicht minimieren")
     parser.add_argument("--full-trace", action="store_true", help="Zusätzlich Wine-Relay/Snoop-API-Aufrufe protokollieren (sehr langsam, große Dateien)")
     parser.add_argument("--diagnostics", action="store_true", help="DXVK-HUD aktivieren; Dateilogs werden immer automatisch erstellt")
     parser.add_argument("--nvidia-offload", action="store_true", help="NVIDIA-GPU auf Hybrid-Systemen wählen")
@@ -618,6 +623,9 @@ def main(argv=None):
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     options = parser.parse_args(argv)
     try:
+        if options.clean_logs:
+            from ge_wine_retention import prune_recordings
+            print(json.dumps(prune_recordings(Path(options.clean_logs).expanduser()/"logs")));return 0
         if options.export_logs:
             if not options.output:parser.error("--export-logs benötigt --output datei.zip")
             from ge_wine_export import export_recording

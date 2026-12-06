@@ -3,8 +3,8 @@
 import os
 import time
 
-BUTTONS = (('Spiel okay','working','#166534',96),('Laufbug','input-bug','#92400e',82),
-           ('Gamehack detected','gameguard-2','#991b1b',144))
+BUTTONS = (('Spiel okay','working','#166534',76),('Laufbug','input-bug','#92400e',60),
+           ('Gamehack detected','gameguard-2','#991b1b',120))
 
 
 class MarkerOverlay:
@@ -13,7 +13,7 @@ class MarkerOverlay:
         self.probe=probe;self.display=probe.display;self.root=probe.root;self.X=X
         self.colors={}
         self.callback=callback;self.target=None;self.visible=False;self.pressed=None;self.flash=None
-        self.width=sum(item[3] for item in BUTTONS)+24;self.height=40
+        self.width=sum(item[3] for item in BUTTONS)+16;self.height=28
         self.window=self.root.create_window(0,0,self.width,self.height,1,self.display.screen().root_depth,
                     override_redirect=True,background_pixel=self.color('#111827'),border_pixel=self.color('#334155'),
                     event_mask=X.ExposureMask|X.ButtonPressMask|X.ButtonReleaseMask)
@@ -32,13 +32,13 @@ class MarkerOverlay:
         return self.colors[value]
 
     def draw(self):
-        x=6
+        x=4
         for index,(label,kind,color,width) in enumerate(BUTTONS):
-            self.gc.change(foreground=self.color(color));self.window.fill_rectangle(self.gc,x,5,width-4,30)
+            self.gc.change(foreground=self.color(color));self.window.fill_rectangle(self.gc,x,3,width-4,22)
             self.gc.change(foreground=self.color('#ffffff'))
-            self.window.draw_text(self.gc,x+8,25,label)
+            self.window.draw_text(self.gc,x+5,18,label)
             if self.flash and self.flash[0]==index and time.monotonic()<self.flash[1]:
-                self.window.rectangle(self.gc,x,5,width-5,29)
+                self.window.rectangle(self.gc,x,3,width-5,21)
             x+=width+3
         self.display.flush()
 
@@ -52,8 +52,9 @@ class MarkerOverlay:
             if geometry.width<self.width+20 or geometry.height<self.height+24:
                 self.update(None);return
             origin=self.root.translate_coords(game,0,0)
-            x=max(0,min(self.display.screen().width_in_pixels-self.width-2,origin.x+geometry.width-self.width-12))
-            y=max(0,origin.y+12)
+            screen=self.root.get_geometry()
+            x=max(0,min(screen.width-self.width-2,origin.x+(geometry.width-self.width)//2))
+            y=max(0,min(screen.height-self.height-2,origin.y+8))
             position=(target['window'],x,y)
             self.target=dict(target)
             if position!=self.position:
@@ -67,8 +68,8 @@ class MarkerOverlay:
             self.update(None)
 
     def hit(self, x, y):
-        if not 5<=y<35:return None
-        left=6
+        if not 3<=y<25:return None
+        left=4
         for index,item in enumerate(BUTTONS):
             if left<=x<left+item[3]-4:return index
             left+=item[3]+3
