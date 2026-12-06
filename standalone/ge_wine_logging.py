@@ -21,7 +21,7 @@ REPETITIONS_INTERVAL = 20
 
 
 class RunLog:
-    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=True, input_trace=False, auto_focus=True):
+    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=True, input_trace=False, auto_focus=True, overlay=True):
         prefix = Path(environment['WINEPREFIX'])
         prefix.mkdir(parents=True, exist_ok=True)
         base = prefix / 'logs'
@@ -50,6 +50,7 @@ class RunLog:
         self.invocation_number = 0
         self.input_trace = input_trace
         self.auto_focus = auto_focus
+        self.overlay_enabled = overlay
         self.input_sequence = 0
         self.input_thread = None
         self.focus_callback = None
@@ -75,7 +76,8 @@ class RunLog:
                              network_logging=dict(enabled=network_log,file='network.jsonl',interval_seconds=1,
                                                   coverage='sampled process-owned TCP/UDP endpoints and states; no packets, payloads or byte counters; short-lived sockets may be missed'),
                              deduplication_policy='per-file content; ignore ANSI, known timestamps and Wine envelope PID/TID; preserve payload and structured process identity; input traces keep timestamps/PIDs for chronology',
-                             auto_focus=dict(enabled=auto_focus,policy='at most once per new session process; simultaneous helpers grouped; no refocus after user switches away',backend='Linux/X11 EWMH; window manager decides'),
+                             auto_focus=dict(enabled=auto_focus,policy='one game handover after keys released; helpers ignored; no request when already focused or unrelated foreground',backend='Linux/X11 EWMH; window manager decides'),
+                             overlay=dict(enabled=overlay,available=None,position='top-right of focused game client',backend='external X11 window; override-redirect; no keyboard focus or injection'),
                              input_logging=dict(file='input.jsonl',input_trace=input_trace,interval_seconds=.1,available=None,error=None,session_type=environment.get('XDG_SESSION_TYPE','unknown'),
                                                 coverage='X11 owned-window focus and sampled movement-key counts; no text or foreign-window keys by default; native Wayland/macOS unsupported; brief transitions may be missed',
                                                 ordering='input sequence is retained; real transitions are never collapsed'),
@@ -183,10 +185,10 @@ class RunLog:
             self.lines['input.jsonl']+=1
             return row
 
-    def mark(self, kind):
+    def mark(self, kind, source='GUI click; marks observation time, not exact onset', **fields):
         if kind not in ('input-bug','gameguard-2','working'):raise ValueError('Unbekannte Diagnosemarkierung.')
         if self.closed or self.done.is_set():raise ValueError('Die Aufzeichnung ist beendet.')
-        return self.input_event('user_marker',kind=kind,source='GUI click; marks observation time, not exact onset')
+        return self.input_event('user_marker',kind=kind,source=source,**fields)
 
     def request_focus(self):
         if self.closed or self.done.is_set():raise ValueError('Keine laufende Aufzeichnung.')
@@ -195,7 +197,7 @@ class RunLog:
         self.input_event('focus_request_queued',source='explicit user action')
 
     def monitor_input(self):
-        probe=None
+        probe=None;overlay=None
         try:
             if sys.platform!='linux':raise ValueError('Fokusdiagnose unterstützt hier nur Linux/X11.')
             from ge_wine_input import FocusProbe
@@ -205,6 +207,21 @@ class RunLog:
                 self.metadata['input_logging']['available']=True
                 self._metadata()
             self.input_event('input_monitor_ready',display_backend='X11')
+            if self.overlay_enabled:
+                try:
+                    from ge_wine_overlay import MarkerOverlay
+                    def mark_overlay(kind,fields):
+                        if self.done.is_set():return
+                        try:self.mark(kind,source='overlay_button',**fields)
+                        except ValueError:
+                            if not self.done.is_set():raise
+                    overlay=MarkerOverlay(probe,mark_overlay)
+                    self.metadata['overlay']['available']=True
+                    self.input_event('overlay_ready',window=overlay.window.id)
+                except Exception as error:
+                    self.metadata['overlay']['available']=False
+                    self.input_event('overlay_unavailable',error=type(error).__name__+': '+str(error))
+                with self.lock:self._metadata()
             previous=None;next_auto_focus=0
             while not self.done.is_set():
                 processes=self.known.copy()
@@ -218,12 +235,21 @@ class RunLog:
                         for result in probe.auto_focus(processes):
                             self.input_event('focus_request',source='automatic_start',**result)
                     except (OSError,ValueError) as error:self.input_event('focus_request_failed',source='automatic_start',error=str(error))
+                if overlay:overlay.pump()
                 current=probe.sample(processes,self.input_trace)
+                if overlay:overlay.update(current if current.get('focused') else None)
                 if current!=previous:
                     row=self.input_event('input_state',**current)
                     if previous and previous.get('focused') and not current.get('focused'):
                         self.input_event('focus_lost',movement_keys_down_before=previous.get('movement_keys_down',0))
-                    if self.focus_callback and current.get('focused'):
+                    old_game=previous and previous.get('focused') and previous.get('role')=='game'
+                    new_game=current.get('focused') and current.get('role')=='game'
+                    if old_game and (not new_game or current.get('window')!=previous.get('window')):
+                        self.input_event('game_focus_lost',window=previous.get('window'),pid=previous.get('pid'),
+                                         to_role=current.get('role','outside'),movement_keys_down_before=previous.get('movement_keys_down',0))
+                    if new_game and (not old_game or current.get('window')!=previous.get('window')):
+                        self.input_event('game_focus_gained',window=current.get('window'),pid=current.get('pid'))
+                    if self.focus_callback and current.get('focused') and current.get('role')=='game':
                         self.focus_callback(row)
                     previous=current
                 self.done.wait(.1)
@@ -232,9 +258,11 @@ class RunLog:
             self.input_available=False;self.input_error=type(error).__name__+': '+str(error)
             with self.lock:
                 self.metadata['input_logging'].update(available=False,error=self.input_error)
+                self.metadata['overlay']['available']=False
                 self._metadata()
             self.input_event('input_monitor_unavailable',error=self.input_error)
         finally:
+            if overlay:overlay.close()
             if probe:probe.close()
 
     def snapshot_network(self, processes):

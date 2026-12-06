@@ -164,7 +164,7 @@ class GuiTests(unittest.TestCase):
             def __init__(self,env):pass
             def sample(self,processes,detailed=False):
                 self.count+=1
-                return dict(focused=bool(processes),window=123,movement_keys_down=self.count%2)
+                return dict(focused=bool(processes),window=123,movement_keys_down=self.count%2,role='game')
             def auto_focus(self,processes):return []
             def close(self):pass
         prefix=fixture.root/'prefix'
@@ -197,6 +197,7 @@ class GuiTests(unittest.TestCase):
                 except Exception as error:
                     failures.append(str(error));root.destroy()
             def start():
+                next(w for w in widgets(root) if w.winfo_class()=='TCheckbutton' and w.cget('text')=='Beim Spielfokus GE-Wine minimieren').invoke()
                 next(w for w in root.winfo_children() if w.winfo_class()=='TButton' and w.cget('text')=='Programm starten').invoke()
                 root.after(100,check)
             root.after(100,start)

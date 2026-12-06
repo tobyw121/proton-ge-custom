@@ -5,6 +5,18 @@ import time
 from pathlib import Path
 from ge_wine_sessions import identity
 
+LAUNCHERS = {'vfunlauncher.exe','vlauncher.exe','icaruslauncher.exe'}
+HELPERS = {'crashpad_handler.exe','werfault.exe','wineboot.exe','start.exe','lsass.exe','svchost.exe','explorer.exe','services.exe','winedevice.exe','xalia.exe','tabtip.exe','rpcss.exe','umu.exe'}
+
+def process_role(row):
+    command=row.get('command',[])
+    if any(str(arg).startswith('--type=') for arg in command):return 'helper'
+    names=[str(arg).replace('\\','/').rsplit('/',1)[-1].lower().strip(chr(34)) for arg in command]
+    name=next((name for name in names if name.endswith(('.exe','.des'))),row.get('name','').lower())
+    if name in LAUNCHERS:return 'launcher'
+    if name in HELPERS or name.endswith('.des'):return 'helper'
+    return 'game' if name.endswith('.exe') else 'unknown'
+
 MOVEMENT = ('w','a','s','d','Up','Down','Left','Right','Control_L','Control_R','Shift_L','Shift_R','space')
 
 
@@ -15,12 +27,24 @@ class FocusProbe:
             raise ValueError('Kein X11-Display; native Wayland-/macOS-Fenster werden nicht erfasst.')
         self.display=display.Display(environment['DISPLAY']);self.X=X
         self.root=self.display.screen().root
-        self.auto_focused=set()
+        self.auto_focus_done=False
+        self.quiet_since=None
+        self.startup_owners={os.getpid()}
+        parent=os.getppid()
+        for _ in range(32):
+            if parent<=1 or parent in self.startup_owners or identity(parent) is None:break
+            self.startup_owners.add(parent)
+            try:parent=int(Path(f'/proc/{parent}/stat').read_text().rsplit(') ',1)[1].split()[1])
+            except (OSError,ValueError,IndexError):break
+        self.ignored_windows=set()
+        self.owner_rows={}
         self.owner_keys=None;self.owner_cache={};self.owner_until=0
         self.atoms={name:self.display.intern_atom(name) for name in ('_NET_WM_PID','_NET_CLIENT_LIST_STACKING','_NET_ACTIVE_WINDOW')}
+        self.initial_active=self.active_window_id()
         self.keys={name:self.display.keysym_to_keycode(XK.string_to_keysym(name)) for name in MOVEMENT}
 
     def owners(self, processes):
+        self.owner_rows=processes
         keys=tuple(sorted(processes))
         if keys==self.owner_keys and time.monotonic()<self.owner_until:return self.owner_cache
         result={}
@@ -32,20 +56,22 @@ class FocusProbe:
                 for line in Path(f'/proc/{pid}/status').read_text().splitlines():
                     if line.startswith('NSpid:'):aliases.extend(map(int,line.split()[1:]));break
             except (OSError,ValueError):continue
-            for alias in set(aliases):result.setdefault(alias,[]).append((pid,stamp,row))
+            for alias in set(aliases):result.setdefault(alias,[]).append((pid,stamp))
         self.owner_keys=keys;self.owner_cache=result;self.owner_until=time.monotonic()+1
         return result
 
     def owner(self, window, owners):
+        if window.id in self.ignored_windows:return None
         try:
             prop=window.get_full_property(self.atoms['_NET_WM_PID'],self.X.AnyPropertyType)
             if prop is None or not len(prop.value):return None
             matches=owners.get(int(prop.value[0]),[])
             # Never choose between ambiguous PIDs from different PID namespaces.
             if len(matches)!=1:return None
-            pid,stamp,row=matches[0]
+            pid,stamp=matches[0]
+            row=self.owner_rows.get((pid,stamp),{})
             if identity(pid)!=stamp:return None
-            return dict(pid=pid,start_ticks=stamp,window=window.id)
+            return dict(pid=pid,start_ticks=stamp,window=window.id,role=process_role(row))
         except Exception as error:
             from Xlib import error as xerror
             if isinstance(error,xerror.XError):return None
@@ -93,7 +119,8 @@ class FocusProbe:
         windows=self.windows(processes)
         if not windows:raise ValueError('Kein sichtbares Fenster dieser GE-Wine-Sitzung gefunden.')
         current=self.sample(processes)
-        target=next((row for row in windows if row['window']==current.get('window')),windows[-1])
+        preferred=[row for row in windows if row.get('role')=='game'] or windows
+        target=next((row for row in preferred if row['window']==current.get('window')),preferred[-1])
         window=self.display.create_resource_object('window',target['window'])
         message=event.ClientMessage(window=window,client_type=self.atoms['_NET_ACTIVE_WINDOW'],
                                     data=(32,[2,self.X.CurrentTime,0,0,0]))
@@ -101,19 +128,46 @@ class FocusProbe:
         self.display.flush()
         return dict(**target,result='requested',method='EWMH; window manager decides')
 
+    def active_window_id(self):
+        prop=self.root.get_full_property(self.atoms['_NET_ACTIVE_WINDOW'],self.X.AnyPropertyType)
+        if prop is not None and len(prop.value):return int(prop.value[0])
+        focus=self.display.get_input_focus().focus
+        return getattr(focus,'id',None)
+
+    def foreground_pid(self):
+        window=self.display.get_input_focus().focus
+        for _ in range(32):
+            if not hasattr(window,'id') or window.id==self.root.id:return None
+            try:
+                prop=window.get_full_property(self.atoms['_NET_WM_PID'],self.X.AnyPropertyType)
+                if prop is not None and len(prop.value):return int(prop.value[0])
+                window=window.query_tree().parent
+            except Exception as error:
+                from Xlib import error as xerror
+                if isinstance(error,xerror.XError):return None
+                raise
+        return None
+
     def auto_focus(self, processes):
-        # Existing processes in the same prefix do not belong to this startup.
-        eligible={key:row for key,row in processes.items() if row.get('association')=='session'}
-        if not eligible:return []
-        pending=[row for row in self.windows(eligible)
-                 if (row['pid'],row['start_ticks']) not in self.auto_focused]
-        if not pending:return []
-        # Consider simultaneous startup helpers together; request only the topmost new client.
-        target=pending[-1]
-        key=(target['pid'],target['start_ticks'])
-        result=self.activate({key:eligible[key]})
-        self.auto_focused.update((row['pid'],row['start_ticks']) for row in pending)
-        return [result]
+        if self.auto_focus_done:return []
+        eligible={key:row for key,row in processes.items()
+                  if row.get('association')=='session' and process_role(row)=='game'}
+        if not eligible or not self.windows(eligible):return []
+        current=self.sample(processes)
+        if current.get('focused') and current.get('role')=='game':
+            self.auto_focus_done=True
+            return [dict(result='already_focused',window=current['window'],pid=current['pid'])]
+        # Never move held keys between windows. Wait for a stable quiet interval.
+        if any(self.display.query_keymap()):self.quiet_since=None;return []
+        now=time.monotonic()
+        if self.quiet_since is None:self.quiet_since=now;return []
+        if now-self.quiet_since<.3:return []
+        foreground=self.foreground_pid()
+        permitted=((current.get('focused') and current.get('role')=='launcher') or foreground==os.getpid()
+                   or (foreground in self.startup_owners and self.active_window_id()==self.initial_active))
+        self.auto_focus_done=True
+        if not permitted:return [dict(result='skipped',reason='foreground_changed_or_helper_dialog')]
+        return [self.activate(eligible)]
 
     def close(self):
         self.display.close()

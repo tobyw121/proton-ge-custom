@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from ge_wine_input import FocusProbe
+from ge_wine_input import FocusProbe,process_role
 from ge_wine_logging import RunLog
 from ge_wine_export import export_recording
 from ge_wine_sessions import identity
@@ -41,6 +41,13 @@ class InputRecordingTests(unittest.TestCase):
         with self.assertRaises(ValueError):log.mark('working')
         detailed,env=self.log(input_trace=True)
         self.assertIn('+dinput,+event,+keyboard,+x11drv',env['WINEDEBUG'])
+
+    def test_window_roles_separate_actual_icarus_client_from_launchers_and_guard(self):
+        self.assertEqual(process_role(dict(command=['C:\\VFUN\\Icarus_Online\\bin32\\launcher.exe'])),'game')
+        self.assertEqual(process_role(dict(command=['VFUNLauncher.exe'])),'launcher')
+        self.assertEqual(process_role(dict(command=['IcarusLauncher.exe'])),'launcher')
+        self.assertEqual(process_role(dict(command=['GameMon.des'])),'helper')
+        self.assertEqual(process_role(dict(command=['VLauncher.exe','--type=renderer'])),'helper')
 
     def test_keyboard_timeline_survives_content_deduplication(self):
         first=b'1.000:0010:0020:trace:keyboard:key_up W'
@@ -154,17 +161,43 @@ class NativeFocusTests(unittest.TestCase):
         finally:
             xtest.fake_input(self.display,self.X.KeyRelease,key);self.display.sync()
 
-    def test_auto_focus_is_once_per_new_session_process_and_excludes_shared_prefix(self):
+    def test_auto_focus_handover_is_quiet_once_and_excludes_helpers(self):
         self.foreign.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()
         key=next(iter(self.processes))
-        self.assertEqual(self.probe.auto_focus({key:dict(association='shared-prefix')}),[])
-        requests=self.probe.auto_focus({key:dict(association='session')})
-        self.assertEqual(len(requests),1)
+        game=dict(association='session',command=['C:\\game\\Game.exe'])
+        self.assertEqual(self.probe.auto_focus({key:dict(game,association='shared-prefix')}),[])
+        self.assertEqual(self.probe.auto_focus({key:dict(game,command=['VLauncher.exe'])}),[])
+        with patch.object(self.probe,'foreground_pid',return_value=os.getpid()), \
+             patch.object(self.probe,'active_window_id',return_value=self.probe.initial_active):
+            with patch('ge_wine_input.time.monotonic',return_value=10):self.assertEqual(self.probe.auto_focus({key:game}),[])
+            with patch('ge_wine_input.time.monotonic',return_value=10.4):requests=self.probe.auto_focus({key:game})
+        self.assertEqual(requests[0]['result'],'requested')
         self.assertEqual(requests[0]['window'],self.own.id)
-        # Switching away later must not cause another focus request.
-        self.foreign.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()
-        self.assertEqual(self.probe.auto_focus({key:dict(association='session')}),[])
+        self.assertEqual(self.probe.auto_focus({key:game}),[])
         self.assertEqual(self.probe.sample(self.processes),dict(focused=False))
+
+    def test_auto_focus_never_activates_helpers_over_already_focused_game(self):
+        self.own.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()
+        key=next(iter(self.processes))
+        rows={key:dict(association='session',command=['Game.exe'])}
+        with patch.object(self.probe,'activate',side_effect=AssertionError('Must not reactivate')):
+            self.assertEqual(self.probe.auto_focus(rows)[0]['result'],'already_focused')
+            self.assertEqual(self.probe.auto_focus(rows),[])
+
+    def test_auto_focus_does_not_move_held_keyboard_input_or_steal_foreign_focus(self):
+        from Xlib import XK
+        from Xlib.ext import xtest
+        self.foreign.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()
+        key=next(iter(self.processes));rows={key:dict(association='session',command=['Game.exe'])}
+        code=self.display.keysym_to_keycode(XK.string_to_keysym('w'))
+        xtest.fake_input(self.display,self.X.KeyPress,code);self.display.sync()
+        try:
+            with patch.object(self.probe,'activate',side_effect=AssertionError('Must not activate')):
+                self.assertEqual(self.probe.auto_focus(rows),[])
+        finally:xtest.fake_input(self.display,self.X.KeyRelease,code);self.display.sync()
+        with patch('ge_wine_input.time.monotonic',return_value=20):self.probe.auto_focus(rows)
+        with patch('ge_wine_input.time.monotonic',return_value=20.4):
+            self.assertEqual(self.probe.auto_focus(rows)[0]['result'],'skipped')
 
     def test_activation_requests_only_owned_visible_windows_and_rejects_stale_pid(self):
         self.foreign.set_input_focus(self.X.RevertToParent,self.X.CurrentTime);self.display.sync()

@@ -841,3 +841,61 @@ ge-wine --no-auto-focus /pfad/Programm.exe
 
 Ohne diesen Schalter ist keine zusätzliche CLI-Option nötig. Die manuelle
 Schaltfläche „Spiel fokussieren“ bleibt unabhängig davon verfügbar.
+
+
+## Fokuskorrektur und Spiel-Overlay ab 0.16.0 (Linux/X11)
+
+Wegen des gemeldeten stärkeren Lauf-Bugs wird die Fokuspolitik von 0.15 geändert.
+Die frühere Aktivierung neu auftauchender Hilfsprozesse und das standardmäßige
+Minimieren des Launchers sind mögliche Verstärker, keine nachgewiesene Ursache.
+
+- Automatischer Fokus bleibt auch für CLI-Starts eingeschaltet, fordert aber nur
+  eine vorsichtige Übergabe an ein tatsächliches EXE-Spielfenster pro Sitzung an.
+  Bekannte VFUN-/Icarus-Launcher, CEF-Unterprozesse, Wine-Dienste und GameGuard-
+  Helfer lösen diese Übergabe nicht aus. Ist das Spiel bereits fokussiert, wird
+  gar keine Aktivierungsnachricht gesendet.
+- Solange eine Taste gedrückt ist, erfolgt kein automatischer Fokuswechsel.
+  Erst nach mindestens 300 ms ohne gedrückte Tasten darf eine Übergabe stattfinden.
+  Der Vordergrund muss zum Launcher bzw. zum ursprünglichen Startfenster gehören;
+  nach einem Wechsel zu einer fremden Anwendung wird die Übergabe übersprungen.
+- Automatisches Minimieren von GE-Wine ist jetzt standardmäßig **aus**. Wer es
+  ausdrücklich einschaltet, erhält es nur beim tatsächlichen Spielfokus, nicht
+  beim Fokus eines Hilfsfensters. Manuelles „Spiel fokussieren“ bevorzugt ebenfalls
+  ein Spielfenster vor Hilfsfenstern. Der Fenstermanager entscheidet weiterhin.
+
+Standardmäßig erscheint im fokussierten Spiel oben rechts eine kleine Leiste:
+**Spiel okay · Laufbug · Gamehack detected**. Sie folgt Position und Größe des
+Spielfensters und verschwindet beim Alt-Tab-Wechsel. Die Buttons schreiben
+`working`, `input-bug` bzw. `gameguard-2` als `user_marker` mit `source: overlay_button`
+in `input.jsonl`. Zusätzlich stehen Spiel-PID, Fensterkennung und Tastaturfokus
+vor/nach dem Klick darin. Die Markierung dokumentiert die Benutzerbeobachtung;
+sie erkennt weder einen Spielbug noch die interne nProtect-Ursache automatisch.
+
+Die Leiste ist ein externes X11-Fenster mit `override_redirect` und ausgeschaltetem
+InputHint. Sie fordert keinen Tastaturfokus an, verwendet keine Tastatur-/Mausgrabs
+und sendet keine künstlichen Spieltasten. Es wird keine Bibliothek ins Spiel
+injiziert. Der native X11-Test prüft alle drei Klicks bei gehaltener Vorwärts-Taste
+und den anschließenden Tastatur-KeyUp im unverändert fokussierten Spielfenster.
+Die Sichtbarkeit bzw. Klickbarkeit im realen Icarus und die nProtect-Kompatibilität
+sind damit noch nicht bestätigt.
+
+Bei exklusivem Vollbild kann der Compositor die externe Leiste verdecken; dafür
+gegebenenfalls randlosen Fenstermodus nutzen. Wenn das Spiel den Mauszeiger
+gefangen hält, sind die Buttons erst nach Freigabe des Cursors anklickbar. Die Leiste
+erzwingt keine Freigabe von Spieleingaben. Native Wayland-/macOS-Fenster werden
+weiterhin nicht unterstützt. Die Diagnoseknöpfe im GE-Wine-Fenster bleiben als
+Alternative erhalten.
+
+Abschalten über „Markierungs-Overlay im Spiel anzeigen“ oder:
+
+```bash
+ge-wine --no-overlay /pfad/Spiel.exe
+```
+
+Das Overlay funktioniert auch bei CLI- und Desktop-Starts. `--no-auto-focus` schaltet
+weiterhin die automatische Übergabe aus; die Leiste benötigt diese Übergabe nicht.
+`session.json` enthält Overlay-Verfügbarkeit und Fokuspolitik. `overlay_ready` bzw.
+`overlay_unavailable`, `game_focus_gained` und `game_focus_lost` ergänzen die
+zeitliche Diagnose in `input.jsonl`. Bei Eingabefehlern einen frischen Spielprozess
+ohne GE-Memory/Speedhack vergleichen und die Fehler über die Leiste markieren.
+Eine gesicherte Behebung des Icarus-Lauf-Bugs wird mit dieser Änderung nicht behauptet.

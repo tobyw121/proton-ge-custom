@@ -26,7 +26,7 @@ from ge_wine_desktop import (windows_links, installer, installed_shortcuts,
                              program_shortcut, write_shortcut)
 
 
-VERSION = "0.15.1"
+VERSION = "0.16.0"
 PINNED_PROTON = "GE-Proton11-11-x86_64"
 PROTON_URL = ("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
               "GE-Proton11-11/GE-Proton11-11-x86_64.tar.gz")
@@ -277,7 +277,7 @@ def _application_run(options, command, environment, directory, session, report, 
 
 def application_run(options, command, environment, directory, session, report, output=None):
     recording = RunLog(environment, command, directory, selected_profile(options.executable, options.profile),
-                       session.token, getattr(options, 'full_trace', False), network_log=not getattr(options,'no_network_log',False), input_trace=getattr(options,'input_trace',False),auto_focus=not getattr(options,'no_auto_focus',False))
+                       session.token, getattr(options, 'full_trace', False), network_log=not getattr(options,'no_network_log',False), input_trace=getattr(options,'input_trace',False),auto_focus=not getattr(options,'no_auto_focus',False),overlay=not getattr(options,'no_overlay',False))
     recording.metadata['ge_wine_version']=VERSION
     recording._metadata()
     recording.focus_callback=getattr(options,'on_game_focus',None)
@@ -350,7 +350,8 @@ def gui(options):
     network_log = tk.BooleanVar(value=not getattr(options,'no_network_log',False))
     auto_focus = tk.BooleanVar(value=not getattr(options,'no_auto_focus',False))
     input_trace = tk.BooleanVar(value=getattr(options,'input_trace',False))
-    minimize_on_focus = tk.BooleanVar(value=True)
+    show_overlay = tk.BooleanVar(value=not getattr(options,'no_overlay',False))
+    minimize_on_focus = tk.BooleanVar(value=False)
     minimized_for_run = False
     last_recording = None
     full_trace = tk.BooleanVar(value=getattr(options, 'full_trace', False))
@@ -392,6 +393,7 @@ def gui(options):
     settings = ttk.Frame(root)
     settings.grid(row=6, column=0, columnspan=3, sticky="w", padx=12, pady=8)
     ttk.Checkbutton(settings, text="Speedhack-Steuerung für GE-Memory (experimentell, Start bei 1×)", variable=speed_control).pack(anchor="w")
+    ttk.Checkbutton(settings, text="Markierungs-Overlay im Spiel anzeigen", variable=show_overlay).pack(anchor="w")
     ttk.Checkbutton(settings, text="Beim Start Spielfenster fokussieren", variable=auto_focus).pack(anchor="w")
     ttk.Checkbutton(settings, text="Beim Spielfokus GE-Wine minimieren", variable=minimize_on_focus).pack(anchor="w")
     ttk.Checkbutton(settings, text="Detaillierte Eingabediagnose (kann Texteingaben enthalten)", variable=input_trace).pack(anchor="w")
@@ -438,7 +440,7 @@ def gui(options):
             prefix=prefix.get(), proton=(None if not options.proton and proton.get() == suggested_proton[0]
                                        else proton.get()), gameid=gameid.get().strip() or "umu-default",
             profile=next(key for key, value in PROFILES.items() if value == profile.get()),
-            no_auto_focus=not auto_focus.get(), input_trace=input_trace.get(), no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
+            no_overlay=not show_overlay.get(), no_auto_focus=not auto_focus.get(), input_trace=input_trace.get(), no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
             low_latency=low_latency.get(), no_prerequisites=not prerequisites.get())
 
     def worker(command, environment, directory, launch_options):
@@ -593,6 +595,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"GE-Wine {VERSION}")
     parser.add_argument("--export-logs", metavar="ORDNER", help="Logordner einschließlich konsistenter SQLite-Sicherung als ZIP exportieren")
     parser.add_argument("--output", help="Zieldatei für --export-logs")
+    parser.add_argument("--no-overlay", action="store_true", help="Externes X11-Markierungs-Overlay abschalten")
     parser.add_argument("--no-auto-focus", action="store_true", help="Standardmäßige Fokusanforderung für neu gestartete Fenster abschalten")
     parser.add_argument("--input-trace", action="store_true", help="Wine-Eingabediagnose aktivieren; kann Tastatur- und Texteingaben enthalten")
     parser.add_argument("--compact-logs", metavar="ORDNER", help="Abgeschlossenen datierten GE-Wine-Logordner von Duplikaten bereinigen")
