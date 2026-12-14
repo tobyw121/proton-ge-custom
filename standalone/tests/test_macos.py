@@ -20,6 +20,8 @@ import ge_wine_macos_runtime as runtime
 
 class MacTests(unittest.TestCase):
     def setUp(self):
+        gate = patch('ge_wine_control.fetch_switch', return_value=0)
+        gate.start(); self.addCleanup(gate.stop)
         self.temporary=tempfile.TemporaryDirectory();self.addCleanup(self.temporary.cleanup)
         self.root=Path(self.temporary.name).resolve()
         self.home=self.root/'home';self.home.mkdir()
@@ -32,7 +34,7 @@ class MacTests(unittest.TestCase):
                                         arguments=['literal $value'],profile='standard',full_trace=False,no_shortcuts=True)
 
     def run_mac(self,*args):
-        return subprocess.run([sys.executable,mac.__file__,*map(str,args)],env=self.environment,text=True,capture_output=True,timeout=20)
+        return subprocess.run([sys.executable,str(Path(__file__).with_name("_launch_fixture.py")),mac.__file__,*map(str,args)],env=self.environment,text=True,capture_output=True,timeout=20)
 
     def test_cli_uses_native_wine_and_preserves_arguments_and_exit_code(self):
         result=self.run_mac('--wine',self.wine,'--no-shortcuts','--prefix',self.root/'prefix',self.exe,'a b','$(touch nope)')

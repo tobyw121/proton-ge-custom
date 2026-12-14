@@ -75,3 +75,15 @@ behauptet. Icarus und dessen Anti-Cheat werden durch diesen Build nicht getestet
 
 Ab 0.17 bleiben automatisch die fünf letzten abgeschlossenen GE-Wine-Log-Sitzungen
 erhalten. Aktive, gesperrte und unvollständige Aufzeichnungen werden geschützt.
+
+Verpflichtende GitHub-Freigabe ab 0.18.0
+------------------------------------
+Vor jedem Programmstart und danach alle zehn Sekunden wird die HTTPS-Steuerdatei
+standalone/ge-wine-control.json auf dem Branch codex/ge-wine-actions von
+tobyw121/proton-ge-custom geprüft. disabled=1, Netzfehler und ungültige Antworten
+sperren Starts und beenden die überwachte Sitzung. Auch bei Internetausfällen
+können dadurch ungespeicherte Daten verloren gehen. Es gibt keinen Offline-Modus.
+Es werden keine Zugangsdaten oder Prozessinformationen übertragen.
+Ein unabhängiger, nach Deinstallation verbleibender Guard ist nur im separaten
+Linux/systemd-Paket enthalten. Alte macOS-Versionen können nicht nachträglich
+um diese Prüfung ergänzt werden; veränderter Quellcode kann sie umgehen.

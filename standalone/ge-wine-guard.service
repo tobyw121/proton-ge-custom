@@ -1,0 +1,17 @@
+[Unit]
+Description=GE-Wine release control (GitHub killswitch)
+Documentation=https://github.com/tobyw121/proton-ge-custom/blob/codex/ge-wine-actions/standalone/README.md
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ge-wine-guard
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+# This user service must see the real /proc of the user's GE-Wine sessions.
+# It executes no downloaded code and needs no root/capability privileges.
+
+[Install]
+WantedBy=default.target

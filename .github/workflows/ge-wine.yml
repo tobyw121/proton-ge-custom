@@ -42,13 +42,16 @@ jobs:
       - name: Build Debian package and source archive
         run: |
           bash standalone/build_deb.sh "$DIST_DIR"
-          tar --exclude=__pycache__ -czf "$DIST_DIR/ge-wine-0.17.0-source.tar.gz" standalone
+          tar --exclude=__pycache__ -czf "$DIST_DIR/ge-wine-0.18.0-source.tar.gz" standalone
 
       - name: Verify and install package
         run: |
           cd "$DIST_DIR"
-          sha256sum -c ge-wine_0.17.0_amd64.deb.sha256
-          sudo apt-get install -y ./ge-wine_0.17.0_amd64.deb
+          sha256sum -c ge-wine_0.18.0_amd64.deb.sha256
+          sha256sum -c ge-wine-guard_0.18.0_all.deb.sha256
+          sudo apt-get install -y ./ge-wine_0.18.0_amd64.deb ./ge-wine-guard_0.18.0_all.deb
+          ge-wine-guard --help
+          systemctl --global is-enabled ge-wine-guard.service
           ge-wine --version
           ge-memory --help
           PYTHONPATH=/usr/lib/ge-wine/backend /usr/bin/python3 -m umu --version
@@ -56,6 +59,14 @@ jobs:
           desktop-file-validate /usr/share/applications/ge-memory.desktop
           desktop-file-validate /usr/share/applications/ge-wine-icarus-phoenix.desktop
           desktop-file-validate /usr/share/applications/ge-wine-icarus-online.desktop
+
+      - name: Verify guard survives frontend removal
+        run: |
+          sudo apt-get remove -y ge-wine
+          test "$(dpkg-query -W -f='${db:Status-Status}' ge-wine-guard)" = installed
+          test -x /usr/bin/ge-wine-guard
+          systemctl --global is-enabled ge-wine-guard.service
+          sudo apt-get install -y "$DIST_DIR/ge-wine_0.18.0_amd64.deb"
 
       - name: Upload installable package
         uses: actions/upload-artifact@v5
@@ -73,7 +84,8 @@ jobs:
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
           ## GE-Wine for Linux Mint 22 / Ubuntu 24.04 (amd64)
           Download and extract the `ge-wine-mint22-ubuntu24.04-amd64` artifact.
-          Install with `sudo apt install ./ge-wine_0.17.0_amd64.deb`.
+          Install both packages with `sudo apt install ./ge-wine_0.18.0_amd64.deb ./ge-wine-guard_0.18.0_all.deb`.
+          The separate ge-wine-guard user service survives removal of ge-wine; remove it explicitly with apt to uninstall release control.
           Launch GE-Wine from the application menu or run `ge-wine program.exe`.
 
           The package includes the GUI, CLI and private UMU backend.

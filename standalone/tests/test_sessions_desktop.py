@@ -80,11 +80,11 @@ class SessionTests(unittest.TestCase):
         try:
             for i in range(2):
                 path = self.root / f'pid-{i}'
-                process = subprocess.Popen([sys.executable, str(SOURCE), str(fixture.exe)],
+                process = subprocess.Popen([sys.executable, str(test_launcher.FIXTURE_ENTRY), str(SOURCE), str(fixture.exe)],
                                            env=dict(env, PID_FILE=str(path)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 controllers.append(process)
                 self.wait_for(path.exists)
-            result = subprocess.run([sys.executable, str(SOURCE), '--kill-all'], env=env, capture_output=True, text=True, timeout=10)
+            result = subprocess.run([sys.executable, str(test_launcher.FIXTURE_ENTRY), str(SOURCE), '--kill-all'], env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('2 laufende Sitzungen', result.stdout)
             for process in controllers:

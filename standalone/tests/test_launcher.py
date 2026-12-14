@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 
+FIXTURE_ENTRY = Path(__file__).with_name("_launch_fixture.py")
 SOURCE = Path(__file__).resolve().parents[1] / "ge_wine.py"
 sys.path.insert(0, str(SOURCE.parent))
 spec = importlib.util.spec_from_file_location("ge_wine", SOURCE)
@@ -18,6 +19,8 @@ spec.loader.exec_module(launcher)
 
 class LauncherTests(unittest.TestCase):
     def setUp(self):
+        gate = patch('ge_wine_control.fetch_switch', return_value=0)
+        gate.start(); self.addCleanup(gate.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -57,7 +60,7 @@ class LauncherTests(unittest.TestCase):
                            XDG_CONFIG_HOME=str(self.root / "config"))
         environment.pop("PROTONPATH", None)
         environment.pop("GAMEID", None)
-        return subprocess.run([sys.executable, str(SOURCE), *map(str, args)],
+        return subprocess.run([sys.executable, str(FIXTURE_ENTRY), str(SOURCE), *map(str, args)],
                               env=environment, text=True, capture_output=True)
 
     def test_real_subprocess_preserves_arguments_and_environment(self):

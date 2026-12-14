@@ -15,6 +15,7 @@ import threading
 import tarfile
 
 from ge_wine import VERSION, selected_profile
+from ge_wine_control import ReleaseGate
 from ge_wine_sessions import Session, LaunchCancelled, stop_all
 from ge_wine_logging import RunLog
 from ge_wine_dedup import compact_recording
@@ -101,21 +102,22 @@ def launch(options,session,report,output=None,interactive=False):
     result=None;failure=None
     try:
         logged(f'macOS-Prefix: {environment["WINEPREFIX"]}\nAufzeichnung: {recording.path}\n')
-        recording.start()
-        binary=ensure_wine(logged,session.cancelled,options.wine)
-        session.check()
-        if not options.wine:
-            require_dependencies(logged,session.cancelled,interactive=interactive)
-        command=[str(binary),*arguments]
-        recording.metadata['command']=command
-        recording.metadata['macos_runtime']=dict(wine=str(binary),source='custom' if options.wine else manifest()['wine']['version'])
-        recording._metadata()
-        if not installer(executable):
-            write_shortcut(options,environment,executable,profile,logged)
-        result=session.run(command,environment,str(executable.parent),output)
-        if result==0 and not session.cancelled.is_set():
-            installed_links(options,environment,executable,profile,before,logged)
-        return result
+        with ReleaseGate(session, logged):
+            recording.start()
+            binary=ensure_wine(logged,session.cancelled,options.wine)
+            session.check()
+            if not options.wine:
+                require_dependencies(logged,session.cancelled,interactive=interactive)
+            command=[str(binary),*arguments]
+            recording.metadata['command']=command
+            recording.metadata['macos_runtime']=dict(wine=str(binary),source='custom' if options.wine else manifest()['wine']['version'])
+            recording._metadata()
+            if not installer(executable):
+                write_shortcut(options,environment,executable,profile,logged)
+            result=session.run(command,environment,str(executable.parent),output)
+            if result==0 and not session.cancelled.is_set():
+                installed_links(options,environment,executable,profile,before,logged)
+            return result
     except BaseException as error:
         failure=type(error).__name__+': '+str(error);raise
     finally:

@@ -148,7 +148,7 @@ class SpeedTests(unittest.TestCase):
                    XDG_STATE_HOME=str(fixture.root/'state'), XDG_CONFIG_HOME=str(fixture.root/'config'),
                    GE_WINE_SPEED_LIBRARY_DIR=str(self.root))
         prefix = fixture.root/'prefix'
-        launcher = subprocess.Popen([sys.executable,str(test_launcher.SOURCE),'--speed-control','--prefix',str(prefix),str(fixture.exe)],
+        launcher = subprocess.Popen([sys.executable,str(test_launcher.FIXTURE_ENTRY),str(test_launcher.SOURCE),'--speed-control','--prefix',str(prefix),str(fixture.exe)],
                                     env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
             pid = int(launcher.stdout.readline())
@@ -238,7 +238,10 @@ class SpeedTests(unittest.TestCase):
         fixture.backend.write_text(f'#!{sys.executable}\nimport json,os\nprint(json.dumps(dict(marker=os.environ["GE_MEMORY_LAUNCH_ID"],speed=os.environ["GE_WINE_SPEED_DIR"],prefix=os.environ["WINEPREFIX"])))\n')
         environment=dict(HOME=str(fixture.home),PATH=str(fixture.root),
                          XDG_STATE_HOME=str(fixture.root/'state'),GE_WINE_SPEED_LIBRARY_DIR=str(self.root))
-        with patch.dict(os.environ,environment):
+        actual_popen = subprocess.Popen
+        def fixture_popen(command, **kwargs):
+            return actual_popen([command[0],str(test_launcher.FIXTURE_ENTRY),*command[1:]], **kwargs)
+        with patch.dict(os.environ,environment), patch('ge_memory.subprocess.Popen',side_effect=fixture_popen):
             process,token,name,log=ge_memory.launch_speed_program(fixture.exe)
             self.assertEqual(process.wait(timeout=20),0,log.read_text())
         records=[json.loads(line) for line in log.read_text().splitlines() if line.startswith('{"marker"')]

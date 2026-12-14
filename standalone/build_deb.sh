@@ -16,7 +16,7 @@ git -C "$build_dir/umu-source" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$build_dir/umu-source" rev-parse HEAD)" = "$umu_commit"
 stage="$build_dir/package"
 install -Dm644 "$source_dir/ge_wine.py" "$stage/usr/lib/ge-wine/ge_wine.py"
-install -m644 "$source_dir/ge_wine_retention.py" "$source_dir/ge_wine_overlay.py" "$source_dir/ge_wine_input.py" "$source_dir/ge_wine_export.py" "$source_dir/ge_wine_network.py" "$source_dir/ge_wine_dedup.py" "$source_dir/ge_speed.py" "$source_dir/ge_wine_logging.py" "$source_dir/ge_memory.py" "$source_dir/ge_wine_sessions.py" "$source_dir/ge_wine_desktop.py" "$stage/usr/lib/ge-wine/"
+install -m644 "$source_dir/ge_wine_control.py" "$source_dir/ge_wine_retention.py" "$source_dir/ge_wine_overlay.py" "$source_dir/ge_wine_input.py" "$source_dir/ge_wine_export.py" "$source_dir/ge_wine_network.py" "$source_dir/ge_wine_dedup.py" "$source_dir/ge_speed.py" "$source_dir/ge_wine_logging.py" "$source_dir/ge_memory.py" "$source_dir/ge_wine_sessions.py" "$source_dir/ge_wine_desktop.py" "$stage/usr/lib/ge-wine/"
 bash "$source_dir/build_speed.sh" "$stage/usr/lib/ge-wine/speed"
 mkdir -p "$stage/usr/lib/ge-wine/backend" "$stage/DEBIAN" \
     "$stage/usr/share/doc/ge-wine" "$stage/usr/share/applications"
@@ -96,12 +96,12 @@ StartupNotify=false
 EOF
 cat > "$stage/DEBIAN/control" <<'EOF'
 Package: ge-wine
-Version: 0.17.0
+Version: 0.18.0
 Architecture: amd64
 Maintainer: GE-Wine contributors <ge-wine@example.invalid>
 Section: utils
 Priority: optional
-Depends: gdb, python3 (>= 3.12), python3-tk, python3-xlib, python3-urllib3 (>= 2.0), python3-truststore, ca-certificates, xz-utils, tar, libvulkan1, cabextract, unzip, wget
+Depends: ge-wine-guard (>= 0.18.0), gdb, python3 (>= 3.12), python3-tk, python3-xlib, python3-urllib3 (>= 2.0), python3-truststore, ca-certificates, xz-utils, tar, libvulkan1, cabextract, unzip, wget
 Description: Desktop and command-line frontend for GE-Proton through UMU
  Includes a private UMU backend. GE-Proton and the Steam Linux Runtime
  are downloaded on first launch. A separate Wine installation is not needed.
@@ -109,6 +109,38 @@ EOF
 find "$stage" -type d -exec chmod 755 {} +
 find "$stage" -type f -exec chmod 644 {} +
 chmod 755 "$stage/usr/bin/ge-wine" "$stage/usr/bin/ge-memory"
-dpkg-deb --root-owner-group --build "$stage" "$output_dir/ge-wine_0.17.0_amd64.deb"
-(cd "$output_dir" && sha256sum ge-wine_0.17.0_amd64.deb > ge-wine_0.17.0_amd64.deb.sha256)
-printf 'Package: %s/ge-wine_0.17.0_amd64.deb\n' "$output_dir"
+dpkg-deb --root-owner-group --build "$stage" "$output_dir/ge-wine_0.18.0_amd64.deb"
+(cd "$output_dir" && sha256sum ge-wine_0.18.0_amd64.deb > ge-wine_0.18.0_amd64.deb.sha256)
+printf 'Package: %s/ge-wine_0.18.0_amd64.deb\n' "$output_dir"
+
+# The explicit second package survives removal/downgrade of the frontend.
+guard_stage="$build_dir/guard-package"
+install -Dm644 "$source_dir/ge_wine_guard.py" "$guard_stage/usr/lib/ge-wine-guard/ge_wine_guard.py"
+install -m644 "$source_dir/ge_wine_control.py" "$source_dir/ge_wine_sessions.py" "$guard_stage/usr/lib/ge-wine-guard/"
+install -Dm644 "$source_dir/ge-wine-guard.service" "$guard_stage/usr/lib/systemd/user/ge-wine-guard.service"
+install -Dm644 "$source_dir/README.md" "$guard_stage/usr/share/doc/ge-wine-guard/README.md"
+mkdir -p "$guard_stage/usr/bin" "$guard_stage/DEBIAN"
+cat > "$guard_stage/usr/bin/ge-wine-guard" <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 /usr/lib/ge-wine-guard/ge_wine_guard.py "$@"
+EOF
+cat > "$guard_stage/DEBIAN/control" <<'EOF'
+Package: ge-wine-guard
+Version: 0.18.0
+Architecture: all
+Maintainer: GE-Wine contributors <ge-wine@example.invalid>
+Section: utils
+Priority: optional
+Depends: python3 (>= 3.12), ca-certificates, systemd, util-linux
+Description: Independent and visible GE-Wine release control user service
+ Polls the GE-Wine GitHub switch every ten seconds. An enabled switch or
+ unavailable release permission stops recognized GE-Wine sessions.
+ This package remains installed when the ge-wine frontend is removed.
+ Remove this package explicitly to remove the service.
+EOF
+install -m755 "$source_dir/guard-maintainer.sh" "$guard_stage/DEBIAN/postinst"
+install -m755 "$source_dir/guard-maintainer.sh" "$guard_stage/DEBIAN/prerm"
+chmod 755 "$guard_stage/usr/bin/ge-wine-guard"
+dpkg-deb --root-owner-group --build "$guard_stage" "$output_dir/ge-wine-guard_0.18.0_all.deb"
+(cd "$output_dir" && sha256sum ge-wine-guard_0.18.0_all.deb > ge-wine-guard_0.18.0_all.deb.sha256)
+printf 'Independent guard: %s/ge-wine-guard_0.18.0_all.deb\n' "$output_dir"

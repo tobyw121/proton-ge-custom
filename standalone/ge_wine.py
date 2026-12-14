@@ -19,6 +19,7 @@ import threading
 from urllib.request import urlopen
 
 from ge_wine_sessions import Session, LaunchCancelled, stop_all
+from ge_wine_control import ReleaseGate
 from ge_wine_logging import RunLog
 from ge_wine_dedup import compact_recording
 from ge_speed import SpeedSession
@@ -26,7 +27,7 @@ from ge_wine_desktop import (windows_links, installer, installed_shortcuts,
                              program_shortcut, write_shortcut)
 
 
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 PINNED_PROTON = "GE-Proton11-11-x86_64"
 PROTON_URL = ("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
               "GE-Proton11-11/GE-Proton11-11-x86_64.tar.gz")
@@ -290,9 +291,10 @@ def application_run(options, command, environment, directory, session, report, o
     result = None; failure = None
     try:
         logged_report(f"Aufzeichnung: {recording.path}\n")
-        recording.start()
-        result = _application_run(options, command, environment, directory, session, logged_report, output)
-        return result
+        with ReleaseGate(session, logged_report):
+            recording.start()
+            result = _application_run(options, command, environment, directory, session, logged_report, output)
+            return result
     except BaseException as error:
         failure = type(error).__name__ + ': ' + str(error)
         raise

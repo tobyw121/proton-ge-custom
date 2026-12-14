@@ -11,6 +11,76 @@ GE-Proton und Steam Linux Runtime werden bei Bedarf beim ersten Start bezogen;
 Internet, ausreichend freier Speicher und passende Grafiktreiber sind erforderlich.
 Der erste Start kann länger dauern. Es handelt sich nicht um ein Offline-Paket.
 
+## Verpflichtende GitHub-Freigabe und unabhängiger Sperrdienst ab 0.18.0
+
+**Alle Programmstarts benötigen eine erreichbare GitHub-Freigabe.** Vor dem Start
+und danach im Abstand von zehn Sekunden wird ausschließlich diese Steuerdatei
+über HTTPS abgefragt (keine GitHub-API, keine Zugangsdaten, keine Prozess-/Spieldaten
+im Request):
+
+https://github.com/tobyw121/proton-ge-custom/blob/codex/ge-wine-actions/standalone/ge-wine-control.json
+
+```json
+{"schema": 1, "disabled": 0}
+```
+
+`disabled: 0` gibt Starts frei, `disabled: 1` sperrt **alle Versionen mit dieser
+Prüfung**, unabhängig von ihrer Versionsnummer. Zum Umschalten ausschließlich den
+Wert in dieser Datei auf dem genannten Branch ändern und committen. Es wird kein
+Remote-Code heruntergeladen oder ausgeführt. Antworten sind auf 4096 Bytes
+begrenzt; Requests haben drei Sekunden Socket-Timeout. Cache-Busting vermindert
+veraltete Antworten. GitHub-Veröffentlichung, Netz und Scheduling können die
+Wirksamkeit verzögern; zehn Sekunden sind das Abfrageintervall, keine garantierte
+weltweite Sperrfrist.
+
+Bei Sperre, Netzfehler, fehlender Datei oder ungültiger Antwort werden neue Starts
+abgewiesen und überwachte Programme beendet. **Auch bei einem Internetausfall
+können dadurch ungespeicherte Daten verloren gehen.** Es gibt keinen Offline-
+Freigabecache und keinen eingebauten Abschaltparameter. Fehlermeldungen erscheinen
+in der GUI/CLI und im Instanzprotokoll. Versionsanzeige, Logexport und manuelles
+Beenden bleiben nutzbar.
+
+Unter Linux installiert das zweite, ausdrücklich sichtbare Paket
+**ge-wine-guard** einen unabhängigen systemd-Benutzerdienst. Beide DEBs gemeinsam
+installieren, damit beide Pakete ausdrücklich als installiert markiert bleiben:
+
+```bash
+sudo apt install ./ge-wine_0.18.0_amd64.deb ./ge-wine-guard_0.18.0_all.deb
+systemctl --user status ge-wine-guard.service
+ge-wine-guard --status
+journalctl --user -u ge-wine-guard.service
+```
+
+Der Dienst wird für Benutzeranmeldungen aktiviert und bei laufendem Benutzer-
+manager sofort gestartet. Er läuft ohne Rootrechte. Er prüft dieselbe Datei alle
+zehn Sekunden. Solange gesperrt, beendet er etwa sekündlich erkannte GE-Wine-
+Sitzungen anhand ihrer Sitzungsmarkierung bzw. registrierter PID-Startkennungen;
+fremde Wine-/Python-Prozesse werden nicht anhand ihres Namens beendet. Bereits
+veröffentlichte GE-Wine-Versionen mit diesem Sitzungsprotokoll werden dadurch
+ebenfalls beendet, einschließlich später gestarteter Downgrades. Ein alter
+Client ohne Prüfung kann dabei zunächst kurz starten, bevor ihn der Dienst
+entdeckt. Die Prüfung in aktuellen Clients verhindert bereits den Start.
+
+`sudo apt remove ge-wine` oder ein Downgrade des Frontends entfernt den Guard
+nicht. Der Guard besitzt seine Skripte und Unit separat unter
+`/usr/lib/ge-wine-guard` bzw. `/usr/lib/systemd/user/ge-wine-guard.service` und
+braucht keine Dateien des entfernten Frontends. Das ist kein versteckter oder
+unlöschbarer Hintergrundprozess. Vollständiges Entfernen beider Pakete:
+
+```bash
+sudo apt purge ge-wine ge-wine-guard
+```
+
+**Grenzen:** Root/Administratoren können den Dienst entfernen, Benutzer können
+ihren Dienst maskieren, und veränderter Open-Source-Code kann die Prüfung
+umgehen. Alte Versionen ohne passendes Sitzungsprotokoll sowie direkt gestartetes
+Wine/Proton werden nicht blockiert. Ein anderer Benutzer ohne laufenden Guard ist
+nicht überwacht. Ohne laufenden systemd-Benutzermanager gibt es keine unabhängige
+Überwachung alter Clients. Das ist daher eine kooperative Releasesperre und keine
+unumgehbare Betriebssystem-Zugriffskontrolle oder DRM. Die Linux-Servicefunktion
+wird nicht als persistenter macOS-Dienst installiert; dort gilt nur die Prüfung
+neuer Clients vor und während ihrer eigenen Starts.
+
 ## Paket bauen und installieren
 
 ### Mit GitHub Actions
@@ -36,8 +106,9 @@ Windows-/GPU-Tests sind darin nicht enthalten.
 ```sh
 bash standalone/build_deb.sh /tmp/ge-wine-dist
 cd /tmp/ge-wine-dist
-sha256sum -c ge-wine_0.13.0_amd64.deb.sha256
-sudo apt install ./ge-wine_0.13.0_amd64.deb
+sha256sum -c ge-wine_0.18.0_amd64.deb.sha256
+sha256sum -c ge-wine-guard_0.18.0_all.deb.sha256
+sudo apt install ./ge-wine_0.18.0_amd64.deb ./ge-wine-guard_0.18.0_all.deb
 ```
 
 Anschließend im Anwendungsmenü **GE-Wine** öffnen oder:
