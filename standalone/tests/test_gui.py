@@ -40,6 +40,11 @@ class GuiTests(unittest.TestCase):
                     root.after(200, lambda: check(attempt + 1))
                     return
                 results.append(complete)
+                if complete:
+                    for frame in root.winfo_children():
+                        for widget in frame.winfo_children():
+                            if widget.winfo_class()=='TButton' and widget.cget('text')=='GameGuard (2) markieren':
+                                widget.invoke()
                 for timer in root.tk.call("after", "info"):
                     root.after_cancel(timer)
                 root.destroy()
@@ -57,6 +62,10 @@ class GuiTests(unittest.TestCase):
         with patch.dict(os.environ, {"PATH": str(fixture.root), "HOME": str(fixture.home)}), patch("tkinter.Tk", factory):
             self.assertEqual(test_launcher.launcher.gui(options), 0)
         self.assertEqual(results, [True])
+        recording,=(fixture.root/'prefix/logs').iterdir()
+        import json
+        marker=json.loads((recording/'postmortem.jsonl').read_text())
+        self.assertEqual(marker['kind'],'gameguard-2')
 
     def test_profile_switch_updates_suggested_prefix_but_keeps_custom_path(self):
         import tkinter as tk

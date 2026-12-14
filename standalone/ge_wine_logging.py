@@ -21,7 +21,7 @@ REPETITIONS_INTERVAL = 20
 
 
 class RunLog:
-    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=False, input_trace=False, auto_focus=True, overlay=True):
+    def __init__(self, environment, command, directory, profile, token, full_trace=False, clock=time.monotonic, network_log=False, input_trace=False, auto_focus=True, overlay=True, overlay_pinned=True):
         prefix = Path(environment['WINEPREFIX'])
         prefix.mkdir(parents=True, exist_ok=True)
         base = prefix / 'logs'
@@ -53,6 +53,9 @@ class RunLog:
         self.input_trace = input_trace
         self.auto_focus = auto_focus
         self.overlay_enabled = overlay
+        self.overlay_pinned=overlay_pinned
+        self.overlay_anchor=None
+        self.recovery_process=None
         self.input_sequence = 0
         self.input_thread = None
         self.focus_callback = None
@@ -79,7 +82,7 @@ class RunLog:
                                                   coverage='sampled process-owned TCP/UDP endpoints and states; no packets, payloads or byte counters; short-lived sockets may be missed'),
                              deduplication_policy='per-file content; ignore ANSI, known timestamps and Wine envelope PID/TID; preserve payload and structured process identity; input traces keep timestamps/PIDs for chronology',
                              auto_focus=dict(enabled=auto_focus,policy='one game handover after keys released; helpers ignored; no request when already focused or unrelated foreground',backend='Linux/X11 EWMH; window manager decides'),
-                             overlay=dict(enabled=overlay,available=None,position='top-center of focused game client',backend='external X11 window; override-redirect; no keyboard focus or injection'),
+                             overlay=dict(enabled=overlay,available=None,pinned=overlay_pinned,position='top-center; retained above dialogs and after game window destruction',backend='external X11 window; override-redirect; no keyboard focus or injection'),
                              input_logging=dict(file='input.jsonl',input_trace=input_trace,interval_seconds=.1,available=None,error=None,session_type=environment.get('XDG_SESSION_TYPE','unknown'),
                                                 coverage='X11 owned-window focus and sampled movement-key counts; no text or foreign-window keys by default; native Wayland/macOS unsupported; brief transitions may be missed',
                                                 ordering='input sequence is retained; real transitions are never collapsed'),
@@ -237,14 +240,14 @@ class RunLog:
                         try:self.mark(kind,source='overlay_button',**fields)
                         except ValueError:
                             if not self.done.is_set():raise
-                    overlay=MarkerOverlay(probe,mark_overlay)
+                    overlay=MarkerOverlay(probe,mark_overlay,pinned=self.overlay_pinned)
                     self.metadata['overlay']['available']=True
                     self.input_event('overlay_ready',window=overlay.window.id)
                 except Exception as error:
                     self.metadata['overlay']['available']=False
                     self.input_event('overlay_unavailable',error=type(error).__name__+': '+str(error))
                 with self.lock:self._metadata()
-            previous=None;next_auto_focus=0
+            previous=None;next_auto_focus=0;next_windows=0;known_windows={}
             while not self.done.is_set():
                 processes=self.known.copy()
                 with self.lock:commands=self.focus_commands[:];self.focus_commands.clear()
@@ -260,6 +263,16 @@ class RunLog:
                 if overlay:overlay.pump()
                 current=probe.sample(processes,self.input_trace)
                 if overlay:overlay.update(current if current.get('focused') else None)
+                if hasattr(probe,'window_diagnostics') and time.monotonic()>=next_windows:
+                    next_windows=time.monotonic()+1
+                    visible={}
+                    for window in probe.window_diagnostics(processes,known_windows):
+                        key=(window['window'],window['pid'],window['start_ticks'])
+                        visible[key]=window
+                        if key not in known_windows:self.input_event('owned_window_opened',**window)
+                    for key,window in known_windows.items():
+                        if key not in visible:self.input_event('owned_window_closed',window=window['window'],pid=window['pid'],start_ticks=window['start_ticks'])
+                    known_windows=visible
                 if current!=previous:
                     row=self.input_event('input_state',**current)
                     if previous and previous.get('focused') and not current.get('focused'):
@@ -284,7 +297,9 @@ class RunLog:
                 self._metadata()
             self.input_event('input_monitor_unavailable',error=self.input_error)
         finally:
-            if overlay:overlay.close()
+            if overlay:
+                if not overlay.dismissed:self.overlay_anchor=overlay.anchor
+                overlay.close()
             if probe:probe.close()
 
     def snapshot_network(self, processes):
@@ -355,6 +370,9 @@ class RunLog:
                        still_observed=[row['pid'] for row in self.known.values()])
             self.metadata.update(ended=timestamp(),exit_code=result,error=error,
                                  still_observed=list(self.known.values()))
+            if self.overlay_anchor and (self.overlay_anchor['target'].get('role')=='game' or result or error):
+                self.metadata['overlay']['recovery_seconds']=120
+                self.metadata['overlay']['last_anchor']=self.overlay_anchor
             self._metadata()
             for name, output in self.streams.items():
                 output.flush()
@@ -378,3 +396,10 @@ class RunLog:
                 output.close()
             self.index.close()
             self.prune_logs()
+            if self.metadata['overlay'].get('recovery_seconds'):
+                try:
+                    from ge_wine_overlay import spawn_recovery
+                    self.recovery_process=spawn_recovery(self.path,self.overlay_anchor,self.input_environment)
+                except OSError as spawn_error:
+                    self.metadata['overlay']['recovery_error']=str(spawn_error)
+                    self._metadata()

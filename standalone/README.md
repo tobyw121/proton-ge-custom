@@ -44,7 +44,7 @@ Ab 0.19 ist **ge-wine-guard im einzigen GE-Wine-DEB integriert**. Kein zweiter
 Download und kein separat zu installierendes Guard-Paket sind erforderlich:
 
 ```bash
-sudo apt install ./ge-wine_0.19.0_amd64.deb
+sudo apt install ./ge-wine_0.20.0_amd64.deb
 systemctl --user status ge-wine-guard.service
 ge-wine-guard --status
 journalctl --user -u ge-wine-guard.service
@@ -125,8 +125,8 @@ Windows-/GPU-Tests sind darin nicht enthalten.
 ```sh
 bash standalone/build_deb.sh /tmp/ge-wine-dist
 cd /tmp/ge-wine-dist
-sha256sum -c ge-wine_0.19.0_amd64.deb.sha256
-sudo apt install ./ge-wine_0.19.0_amd64.deb
+sha256sum -c ge-wine_0.20.0_amd64.deb.sha256
+sudo apt install ./ge-wine_0.20.0_amd64.deb
 ```
 
 Anschließend im Anwendungsmenü **GE-Wine** öffnen oder:
@@ -952,9 +952,9 @@ Minimieren des Launchers sind mögliche Verstärker, keine nachgewiesene Ursache
   beim Fokus eines Hilfsfensters. Manuelles „Spiel fokussieren“ bevorzugt ebenfalls
   ein Spielfenster vor Hilfsfenstern. Der Fenstermanager entscheidet weiterhin.
 
-Standardmäßig erscheint im fokussierten Spiel oben mittig eine kompakte Leiste (272 × 28 Pixel):
+Standardmäßig erscheint im fokussierten Spiel oben mittig eine kompakte Leiste (ab 0.20: 294 × 28 Pixel, einschließlich Schließen):
 **Spiel okay · Laufbug · Gamehack detected**. Sie folgt Position und Größe des
-Spielfensters und verschwindet beim Alt-Tab-Wechsel. Die Buttons schreiben
+Spielfensters und bleibt ab 0.20 auch bei Fokuswechseln sichtbar. Die Buttons schreiben
 `working`, `input-bug` bzw. `gameguard-2` als `user_marker` mit `source: overlay_button`
 in `input.jsonl`. Zusätzlich stehen Spiel-PID, Fensterkennung und Tastaturfokus
 vor/nach dem Klick darin. Die Markierung dokumentiert die Benutzerbeobachtung;
@@ -966,7 +966,7 @@ und sendet keine künstlichen Spieltasten. Es wird keine Bibliothek ins Spiel
 injiziert. Der native X11-Test prüft alle drei Klicks bei gehaltener Vorwärts-Taste
 und den anschließenden Tastatur-KeyUp im unverändert fokussierten Spielfenster.
 Die Sichtbarkeit bzw. Klickbarkeit im realen Icarus und die nProtect-Kompatibilität
-sind damit noch nicht bestätigt.
+sind damit noch nicht bestätigt; native Tests verwenden lokale X11-Testfenster.
 
 Bei exklusivem Vollbild kann der Compositor die externe Leiste verdecken; dafür
 gegebenenfalls randlosen Fenstermodus nutzen. Wenn das Spiel den Mauszeiger
@@ -1022,3 +1022,71 @@ Ordner übrig bleiben. ZIP-Exporte werden nicht entfernt. Manuell auslösen:
 ```bash
 ge-wine --clean-logs "$HOME/.local/share/ge-wine/prefixes/icarus-vfun"
 ```
+
+
+## Diagnose-Overlay und Icarus-Prüfung ab 0.20.0 (Linux/X11)
+
+Die Leiste blendet sich beim Wechsel zu einem GameGuard-/Fehlerdialog nicht mehr
+weg. Sie bleibt standardmäßig angeheftet, auch beim Alt-Tab zu anderen Anwendungen,
+und hebt ausschließlich ihr eigenes Fenster alle 250 ms nach oben. Der
+Tastaturfokus wird weder angefordert noch erzwungen. Modale Fenster ohne eigene
+PID können über `WM_TRANSIENT_FOR` einem bekannten Sitzungsfenster zugeordnet
+werden und gelten als Hilfsfenster, nicht als neues Spielfenster. Ein kleines
+**X** blendet die Leiste für diese Sitzung aus. Die GUI-Option „Overlay auch bei
+Fokuswechsel / Fehlerdialogen sichtbar halten“ ist standardmäßig aktiv, auch bei
+CLI-/Desktop-Starts. Wer die bisherige Sichtbarkeit nur im Sitzungskontext möchte:
+
+```bash
+ge-wine --overlay-follow-focus /pfad/Spiel.exe
+```
+
+Nach dem Zerstören des Spielfensters bleiben die Buttons an der letzten Position
+bedienbar. Beim regulären Sitzungsabschluss nach einem sichtbaren Spielfenster
+startet eine unabhängige Diagnoseleiste für höchstens **120 Sekunden**, auch wenn
+der Startbefehl schon zurückgekehrt oder die GE-Wine-GUI geschlossen ist. Sie
+verschwindet per X, Zeitablauf oder `ge-wine --kill-all`. Das ist ein eigener,
+registrierter Diagnoseprozess, kein Zugriff auf den Speicher des Spiels und
+keine Injektion in GameGuard. Bei einem harten Abbruch des gesamten GE-Wine-
+Controllers vor dessen Aufräumen kann diese nachträgliche Leiste nicht mehr
+starten. Ein eingefrorener/abgestürzter X-Server verhindert ebenfalls ihre Bedienung.
+
+Markierungen nach Aufzeichnungsende stehen in **`postmortem.jsonl`** im selben
+datierten Logordner. `after_session_end: true`, Beobachtungszeit und Kontext
+unterscheiden sie vom exakten Absturzzeitpunkt. Die abgeschlossene `input.jsonl`
+wird nicht verändert. Index, Wiederholungsübersicht und Sitzungsmetadaten werden
+nach jeder Markierung ergänzt; Exporte enthalten auch diese Datei. Die GUI-
+Diagnoseknöpfe funktionieren ebenfalls für die zuletzt abgeschlossene Sitzung.
+Die noch offene Diagnoseleiste schützt ihren Logordner vor automatischer Löschung.
+Ein roter Rand nach einem Klick bedeutet, dass die Markierung nicht gespeichert
+werden konnte, beispielsweise während einer anderen Bearbeitung des Indexes;
+den Klick danach wiederholen.
+
+`input.jsonl` enthält zusätzlich `owned_window_opened` und `owned_window_closed`
+für Fenster dieser Instanz, mit PID-Startkennung, Rolle und beim Öffnen Titel,
+Fensterklasse und Größe. Unveränderte Fenster erzeugen keine weiteren Meldungen.
+Das liest keine fremden Fenstertexte oder Dialoginhalte und identifiziert nicht
+die interne Ursache einer GameGuard-Meldung. Verschwundene Fenster beenden die
+Fokusdiagnose nicht mehr automatisch.
+
+Für Icarus wird nach bestätigter automatischer VC++-/Compiler-Einrichtung
+`d3dcompiler_43=n,b` in den DLL-Overrides gesichert: nativ zuerst, Wine als
+Fallback. Andere DLL-Overrides bleiben erhalten. `--no-prerequisites` überspringt
+auch diese zusätzliche Einrichtung. Es werden keine pauschalen Render-/ASLR-
+Änderungen und keine Änderungen an GameGuard vorgenommen. Die Versionsbindung
+bleibt Phoenix **GE-Proton10-34**, Online/VFUN **GE-Proton11-11**.
+
+Über **„Icarus-Prefix prüfen“** oder folgenden Befehl lassen sich fehlende
+VC++-Einträge und native Compiler-DLLs für beide Architekturen prüfen:
+
+```bash
+ge-wine --check-icarus "$HOME/.local/share/ge-wine/prefixes/icarus-vfun"
+```
+
+Die Prüfung ist rein lesend und benötigt keine GitHub-Freigabe. Sie berücksichtigt
+auch Proton-Prefixe mit `pfx/drive_c`, prüft PE-Header und erkennt Wine-Builtin-DLLs.
+Exitcode 0 bedeutet, dass die geprüften Dateien/Einträge vorhanden sind, nicht dass
+der Grafiktreiber oder GameGuard unterstützt wird. Die neuen Overlay-/Dialogtests
+verwenden lokale X11-Fenster; ein Lauf im tatsächlichen Icarus wurde hier nicht
+validiert. Exklusives Vollbild oder ein aktiver exklusiver Mausgrab können die
+Leiste weiterhin verdecken bzw. blockieren; dann randlosen Fenstermodus verwenden
+oder über die GE-Wine-GUI markieren. Die Leiste hebt keine Mausgrabs des Spiels auf.

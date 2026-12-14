@@ -27,7 +27,7 @@ from ge_wine_desktop import (windows_links, installer, installed_shortcuts,
                              program_shortcut, write_shortcut)
 
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 PINNED_PROTON = "GE-Proton11-11-x86_64"
 PROTON_URL = ("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
               "GE-Proton11-11/GE-Proton11-11-x86_64.tar.gz")
@@ -253,6 +253,14 @@ def _application_run(options, command, environment, directory, session, report, 
                                       lambda cmd, env, cwd: session.run(cmd, env, cwd, output), report)
         if result:
             return result
+        from ge_wine_icarus import native_shader_override
+        native_shader_override(environment)
+        report('Icarus: nativen Shader-Compiler 43 bevorzugen; DXVK bleibt durch Proton gewählt.\n')
+        if session.log:
+            session.log.metadata['environment']['WINEDLLOVERRIDES']=environment['WINEDLLOVERRIDES']
+            session.log.event('icarus_shader_policy',profile=profile,compiler='d3dcompiler_43',order='native,builtin',
+                              proton=environment.get('PROTONPATH'))
+            session.log._metadata()
     session.check()
     if not installer(options.executable) and not any(
             part.casefold() in {"system32", "syswow64"} for part in Path(options.executable).parts):
@@ -278,7 +286,7 @@ def _application_run(options, command, environment, directory, session, report, 
 
 def application_run(options, command, environment, directory, session, report, output=None):
     recording = RunLog(environment, command, directory, selected_profile(options.executable, options.profile),
-                       session.token, getattr(options, 'full_trace', False), network_log=getattr(options,'network_log',False), input_trace=getattr(options,'input_trace',False),auto_focus=not getattr(options,'no_auto_focus',False),overlay=not getattr(options,'no_overlay',False))
+                       session.token, getattr(options, 'full_trace', False), network_log=getattr(options,'network_log',False), input_trace=getattr(options,'input_trace',False),auto_focus=not getattr(options,'no_auto_focus',False),overlay=not getattr(options,'no_overlay',False),overlay_pinned=not getattr(options,'overlay_follow_focus',False))
     recording.metadata['ge_wine_version']=VERSION
     recording._metadata()
     recording.focus_callback=getattr(options,'on_game_focus',None)
@@ -353,6 +361,7 @@ def gui(options):
     auto_focus = tk.BooleanVar(value=not getattr(options,'no_auto_focus',False))
     input_trace = tk.BooleanVar(value=getattr(options,'input_trace',False))
     show_overlay = tk.BooleanVar(value=not getattr(options,'no_overlay',False))
+    pin_overlay = tk.BooleanVar(value=not getattr(options,'overlay_follow_focus',False))
     minimize_on_focus = tk.BooleanVar(value=not getattr(options,'keep_launcher_visible',False))
     minimized_for_run = False
     last_recording = None
@@ -396,6 +405,7 @@ def gui(options):
     settings.grid(row=6, column=0, columnspan=3, sticky="w", padx=12, pady=8)
     ttk.Checkbutton(settings, text="Speedhack-Steuerung für GE-Memory (experimentell, Start bei 1×)", variable=speed_control).pack(anchor="w")
     ttk.Checkbutton(settings, text="Markierungs-Overlay im Spiel anzeigen", variable=show_overlay).pack(anchor="w")
+    ttk.Checkbutton(settings, text="Overlay auch bei Fokuswechsel / Fehlerdialogen sichtbar halten", variable=pin_overlay).pack(anchor="w")
     ttk.Checkbutton(settings, text="Beim Start Spielfenster fokussieren", variable=auto_focus).pack(anchor="w")
     ttk.Checkbutton(settings, text="Beim Spielfokus GE-Wine minimieren", variable=minimize_on_focus).pack(anchor="w")
     ttk.Checkbutton(settings, text="Detaillierte Eingabediagnose (kann Texteingaben enthalten)", variable=input_trace).pack(anchor="w")
@@ -442,7 +452,7 @@ def gui(options):
             prefix=prefix.get(), proton=(None if not options.proton and proton.get() == suggested_proton[0]
                                        else proton.get()), gameid=gameid.get().strip() or "umu-default",
             profile=next(key for key, value in PROFILES.items() if value == profile.get()),
-            keep_launcher_visible=not minimize_on_focus.get(), network_log=network_log.get(), no_overlay=not show_overlay.get(), no_auto_focus=not auto_focus.get(), input_trace=input_trace.get(), no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
+            overlay_follow_focus=not pin_overlay.get(), keep_launcher_visible=not minimize_on_focus.get(), network_log=network_log.get(), no_overlay=not show_overlay.get(), no_auto_focus=not auto_focus.get(), input_trace=input_trace.get(), no_network_log=not network_log.get(), diagnostics=diagnostics.get(), full_trace=full_trace.get(), speed_control=speed_control.get(), nvidia_offload=nvidia_offload.get(),
             low_latency=low_latency.get(), no_prerequisites=not prerequisites.get())
 
     def worker(command, environment, directory, launch_options):
@@ -542,8 +552,13 @@ def gui(options):
 
     def mark(kind):
         try:
-            if session.log is None:raise ValueError('Zuerst eine Anwendung starten.')
-            session.log.mark(kind)
+            if session.log is not None and not session.log.closed:
+                session.log.mark(kind)
+            else:
+                folder=getattr(session,'recording_path',None) or last_recording
+                if folder is None:raise ValueError('Zuerst eine Anwendung starten.')
+                from ge_wine_markers import append_closed_marker
+                append_closed_marker(folder,kind)
             log(f'Diagnosemarkierung: {kind}\n')
         except (OSError,ValueError) as error:messagebox.showerror('Diagnose',str(error))
 
@@ -567,12 +582,31 @@ def gui(options):
             except (OSError,ValueError) as error:events.put(('diagnostic_error',str(error)))
         threading.Thread(target=export,daemon=True).start()
 
+    def check_icarus():
+        try:
+            from ge_wine_icarus import check_prefix
+            selected=prefix.get().strip()
+            if not selected:
+                key=next(key for key,value in PROFILES.items() if value==profile.get())
+                key=selected_profile(executable.get(),key)
+                if key not in ICARUS_PROFILES:raise ValueError('Bitte zuerst ein Icarus-Profil oder einen Prefix auswählen.')
+                selected=str(icarus_prefix(key))
+            health=check_prefix(selected)
+            log('Icarus-Prefixprüfung:\n'+json.dumps(health,ensure_ascii=False,indent=2)+'\n')
+            messagebox.showinfo('Icarus-Prefixprüfung',
+                'VC++-Einträge: '+(', '.join(health['missing_vc_verbs'])+' fehlen' if health['missing_vc_verbs'] else 'vorhanden')+
+                '\nShader-Compiler 43 (system32): '+('nativ vorhanden' if health['shader_compilers']['system32']['native'] and health['shader_compilers']['system32']['architecture_ok'] else 'fehlt / nicht nativ / falsche Architektur')+
+                '\nShader-Compiler 43 (syswow64): '+('nativ vorhanden' if health['shader_compilers']['syswow64']['native'] and health['shader_compilers']['syswow64']['architecture_ok'] else 'fehlt / nicht nativ / falsche Architektur')+
+                '\n\nNur Dateiprüfung; Details im Protokoll. Kein Spiel- oder GameGuard-Kompatibilitätstest.')
+        except (OSError,ValueError) as error:messagebox.showerror('Icarus-Prefixprüfung',str(error))
+
     diagnostic_bar=ttk.Frame(root);diagnostic_bar.grid(row=10,column=0,columnspan=3,sticky='w',padx=12)
     ttk.Button(diagnostic_bar,text='Spiel fokussieren',command=focus_game).pack(side='left')
     ttk.Button(diagnostic_bar,text='Lauf-Bug markieren',command=lambda:mark('input-bug')).pack(side='left',padx=4)
     ttk.Button(diagnostic_bar,text='GameGuard (2) markieren',command=lambda:mark('gameguard-2')).pack(side='left')
     ttk.Button(diagnostic_bar,text='Start OK markieren',command=lambda:mark('working')).pack(side='left',padx=4)
     ttk.Button(diagnostic_bar,text='Logs sichern …',command=save_logs).pack(side='left')
+    ttk.Button(diagnostic_bar,text='Icarus-Prefix prüfen',command=check_icarus).pack(side='left',padx=4)
 
     button = ttk.Button(root, text="Programm starten", command=start)
     button.grid(row=8, column=0, pady=4)
@@ -595,10 +629,12 @@ def main(argv=None):
         return macos_main(argv)
     parser = argparse.ArgumentParser(description="Windows-Programme mit GE-Proton starten.")
     parser.add_argument("--version", action="version", version=f"GE-Wine {VERSION}")
+    parser.add_argument('--check-icarus',metavar='PREFIX',help='Icarus-Prefix auf VC++-Einträge und native Shader-Compiler prüfen (nur lesen)')
     parser.add_argument("--clean-logs",metavar="PREFIX",help="Die fünf neuesten abgeschlossenen Log-Sitzungen behalten")
     parser.add_argument("--export-logs", metavar="ORDNER", help="Logordner einschließlich konsistenter SQLite-Sicherung als ZIP exportieren")
     parser.add_argument("--output", help="Zieldatei für --export-logs")
     parser.add_argument("--no-overlay", action="store_true", help="Externes X11-Markierungs-Overlay abschalten")
+    parser.add_argument('--overlay-follow-focus',action='store_true',help='Overlay bei Fokuswechsel zu fremden Anwendungen ausblenden (Standard: angeheftet)')
     parser.add_argument("--no-auto-focus", action="store_true", help="Standardmäßige Fokusanforderung für neu gestartete Fenster abschalten")
     parser.add_argument("--input-trace", action="store_true", help="Wine-Eingabediagnose aktivieren; kann Tastatur- und Texteingaben enthalten")
     parser.add_argument("--compact-logs", metavar="ORDNER", help="Abgeschlossenen datierten GE-Wine-Logordner von Duplikaten bereinigen")
@@ -625,6 +661,10 @@ def main(argv=None):
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     options = parser.parse_args(argv)
     try:
+        if options.check_icarus:
+            from ge_wine_icarus import check_prefix
+            health=check_prefix(options.check_icarus)
+            print(json.dumps(health,ensure_ascii=False,indent=2));return 0 if health['ready'] else 1
         if options.clean_logs:
             from ge_wine_retention import prune_recordings
             print(json.dumps(prune_recordings(Path(options.clean_logs).expanduser()/"logs")));return 0

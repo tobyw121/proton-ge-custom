@@ -39,7 +39,7 @@ class FocusProbe:
         self.ignored_windows=set()
         self.owner_rows={}
         self.owner_keys=None;self.owner_cache={};self.owner_until=0
-        self.atoms={name:self.display.intern_atom(name) for name in ('_NET_WM_PID','_NET_CLIENT_LIST_STACKING','_NET_ACTIVE_WINDOW')}
+        self.atoms={name:self.display.intern_atom(name) for name in ('_NET_WM_PID','_NET_CLIENT_LIST_STACKING','_NET_ACTIVE_WINDOW','_NET_WM_WINDOW_TYPE','_NET_WM_WINDOW_TYPE_DIALOG')}
         self.initial_active=self.active_window_id()
         self.keys={name:self.display.keysym_to_keycode(XK.string_to_keysym(name)) for name in MOVEMENT}
 
@@ -60,18 +60,29 @@ class FocusProbe:
         self.owner_keys=keys;self.owner_cache=result;self.owner_until=time.monotonic()+1
         return result
 
-    def owner(self, window, owners):
+    def owner(self, window, owners, seen=None):
         if window.id in self.ignored_windows:return None
+        seen=set() if seen is None else seen
+        if window.id in seen or len(seen)>=16:return None
+        seen.add(window.id)
         try:
             prop=window.get_full_property(self.atoms['_NET_WM_PID'],self.X.AnyPropertyType)
-            if prop is None or not len(prop.value):return None
-            matches=owners.get(int(prop.value[0]),[])
+            reported=int(prop.value[0]) if prop is not None and len(prop.value) else None
+            matches=owners.get(reported,[])
+            transient=window.get_wm_transient_for()
+            if not matches and transient:
+                related=self.owner(transient,owners,seen)
+                if related:
+                    return dict(related,window=window.id,role='helper',dialog=True,
+                                related_window=transient.id,owner_relation='transient_for_owned_window',reported_pid=reported)
             # Never choose between ambiguous PIDs from different PID namespaces.
             if len(matches)!=1:return None
             pid,stamp=matches[0]
             row=self.owner_rows.get((pid,stamp),{})
             if identity(pid)!=stamp:return None
-            return dict(pid=pid,start_ticks=stamp,window=window.id,role=process_role(row))
+            types=window.get_full_property(self.atoms['_NET_WM_WINDOW_TYPE'],self.X.AnyPropertyType)
+            dialog=bool(transient or (types is not None and self.atoms['_NET_WM_WINDOW_TYPE_DIALOG'] in types.value))
+            return dict(pid=pid,start_ticks=stamp,window=window.id,role='helper' if dialog else process_role(row),dialog=dialog)
         except Exception as error:
             from Xlib import error as xerror
             if isinstance(error,xerror.XError):return None
@@ -94,6 +105,13 @@ class FocusProbe:
         return rows
 
     def sample(self, processes, detailed=False):
+        try:return self._sample(processes,detailed)
+        except Exception as error:
+            from Xlib import error as xerror
+            if not isinstance(error,xerror.XError):raise
+            return dict(focused=False,reason='window_disappeared')
+
+    def _sample(self, processes, detailed=False):
         owners=self.owners(processes)
         window=self.display.get_input_focus().focus
         row=None
@@ -112,6 +130,25 @@ class FocusProbe:
         pressed=[name for name,code in self.keys.items() if code and bitmap[code//8] & (1 << (code%8))]
         result=dict(focused=True,**row,movement_keys_down=len(pressed))
         if detailed:result['movement_keys']=pressed
+        return result
+
+    def window_diagnostics(self, processes, seen=()):
+        result=[]
+        for row in self.windows(processes):
+            key=(row['window'],row['pid'],row['start_ticks'])
+            if key not in seen:
+                try:
+                    window=self.display.create_resource_object('window',row['window'])
+                    geometry=window.get_geometry()
+                    title=window.get_wm_name() or ''
+                    if isinstance(title,bytes):title=title.decode('utf-8','replace')
+                    title=''.join(c for c in str(title) if c.isprintable())[:200]
+                    row.update(title=title,wm_class=list(window.get_wm_class() or ())[:2],
+                               width=geometry.width,height=geometry.height)
+                except Exception as error:
+                    from Xlib import error as xerror
+                    if not isinstance(error,xerror.XError):raise
+            result.append(row)
         return result
 
     def activate(self, processes):
