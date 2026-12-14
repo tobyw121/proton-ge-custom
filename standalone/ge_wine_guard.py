@@ -83,7 +83,7 @@ class Guard:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Separater GE-Wine-Sperrdienst (Linux/systemd).')
+    parser = argparse.ArgumentParser(description='Integrierter GE-Wine-Sperrdienst (Linux/systemd).')
     parser.add_argument('--status', action='store_true', help='Status dieser Benutzersitzung als JSON anzeigen')
     options = parser.parse_args(argv)
     if options.status:

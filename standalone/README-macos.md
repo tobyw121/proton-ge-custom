@@ -84,6 +84,6 @@ tobyw121/proton-ge-custom geprüft. disabled=1, Netzfehler und ungültige Antwor
 sperren Starts und beenden die überwachte Sitzung. Auch bei Internetausfällen
 können dadurch ungespeicherte Daten verloren gehen. Es gibt keinen Offline-Modus.
 Es werden keine Zugangsdaten oder Prozessinformationen übertragen.
-Ein unabhängiger, nach Deinstallation verbleibender Guard ist nur im separaten
-Linux/systemd-Paket enthalten. Alte macOS-Versionen können nicht nachträglich
+Ein unabhängiger, nach Deinstallation verbleibender Guard ist ab 0.19 nur im
+Linux-DEB integriert (systemd); dafür ist kein zweites Paket erforderlich. Alte macOS-Versionen können nicht nachträglich
 um diese Prüfung ergänzt werden; veränderter Quellcode kann sie umgehen.

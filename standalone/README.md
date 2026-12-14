@@ -40,16 +40,24 @@ Freigabecache und keinen eingebauten Abschaltparameter. Fehlermeldungen erschein
 in der GUI/CLI und im Instanzprotokoll. Versionsanzeige, Logexport und manuelles
 Beenden bleiben nutzbar.
 
-Unter Linux installiert das zweite, ausdrücklich sichtbare Paket
-**ge-wine-guard** einen unabhängigen systemd-Benutzerdienst. Beide DEBs gemeinsam
-installieren, damit beide Pakete ausdrücklich als installiert markiert bleiben:
+Ab 0.19 ist **ge-wine-guard im einzigen GE-Wine-DEB integriert**. Kein zweiter
+Download und kein separat zu installierendes Guard-Paket sind erforderlich:
 
 ```bash
-sudo apt install ./ge-wine_0.18.0_amd64.deb ./ge-wine-guard_0.18.0_all.deb
+sudo apt install ./ge-wine_0.19.0_amd64.deb
 systemctl --user status ge-wine-guard.service
 ge-wine-guard --status
 journalctl --user -u ge-wine-guard.service
 ```
+
+Der Installer richtet unter Linux den systemd-Benutzerdienst und eine unabhängige
+Kopie seiner Laufzeit in `/var/lib/ge-wine-guard/runtime` ein. Die Unit liegt unter
+`/etc/systemd/user/ge-wine-guard.service` und startet ausdrücklich
+`/var/lib/ge-wine-guard/ge-wine-guard`. Diese Dateien hängen nicht vom installierten
+Frontend ab und werden nicht in dessen Liste der zu löschenden Paketdateien
+aufgenommen. Der Installationshinweis benennt diesen Verbleib und den Uninstaller.
+Beim Upgrade von 0.18 ersetzt das integrierte Paket das bisherige separate
+`ge-wine-guard`-Paket; APT entfernt dieses alte Paket vor der neuen Einrichtung.
 
 Der Dienst wird für Benutzeranmeldungen aktiviert und bei laufendem Benutzer-
 manager sofort gestartet. Er läuft ohne Rootrechte. Er prüft dieselbe Datei alle
@@ -61,15 +69,26 @@ ebenfalls beendet, einschließlich später gestarteter Downgrades. Ein alter
 Client ohne Prüfung kann dabei zunächst kurz starten, bevor ihn der Dienst
 entdeckt. Die Prüfung in aktuellen Clients verhindert bereits den Start.
 
-`sudo apt remove ge-wine` oder ein Downgrade des Frontends entfernt den Guard
-nicht. Der Guard besitzt seine Skripte und Unit separat unter
-`/usr/lib/ge-wine-guard` bzw. `/usr/lib/systemd/user/ge-wine-guard.service` und
-braucht keine Dateien des entfernten Frontends. Das ist kein versteckter oder
-unlöschbarer Hintergrundprozess. Vollständiges Entfernen beider Pakete:
+`sudo apt remove ge-wine`, `sudo apt purge ge-wine` und Downgrades des Frontends
+entfernen den Guard nicht. Die benötigten Skripte und die Unit bleiben vorhanden.
+Der Komfortbefehl `/usr/bin/ge-wine-guard` gehört zum Frontend und wird dabei
+entfernt; der unabhängige Befehl funktioniert weiterhin:
 
 ```bash
-sudo apt purge ge-wine ge-wine-guard
+/var/lib/ge-wine-guard/ge-wine-guard --status
 ```
+
+Für eine vollständige, ausdrücklich gewünschte Entfernung:
+
+```bash
+sudo apt purge ge-wine
+sudo /var/lib/ge-wine-guard/uninstall
+```
+
+Der Uninstaller stoppt die Dienste erreichbarer Benutzermanager, deaktiviert
+zukünftige Starts und entfernt Unit und die erhaltene Laufzeit. Es werden keine
+Spiel-Prefixe, Spielstände oder Logdateien gelöscht. Ohne laufenden Benutzer-
+manager wird die Entfernung bei dessen nächstem Start wirksam.
 
 **Grenzen:** Root/Administratoren können den Dienst entfernen, Benutzer können
 ihren Dienst maskieren, und veränderter Open-Source-Code kann die Prüfung
@@ -106,9 +125,8 @@ Windows-/GPU-Tests sind darin nicht enthalten.
 ```sh
 bash standalone/build_deb.sh /tmp/ge-wine-dist
 cd /tmp/ge-wine-dist
-sha256sum -c ge-wine_0.18.0_amd64.deb.sha256
-sha256sum -c ge-wine-guard_0.18.0_all.deb.sha256
-sudo apt install ./ge-wine_0.18.0_amd64.deb ./ge-wine-guard_0.18.0_all.deb
+sha256sum -c ge-wine_0.19.0_amd64.deb.sha256
+sudo apt install ./ge-wine_0.19.0_amd64.deb
 ```
 
 Anschließend im Anwendungsmenü **GE-Wine** öffnen oder:
